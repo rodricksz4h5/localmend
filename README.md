@@ -44,7 +44,12 @@ test file the agent never sees. OpenCode 1.19.5, Qwen3.5-4B Q4_K_M, llama.cpp (V
 |---|---|---|---|
 | OpenCode → llama.cpp | 13/15 | 5.0 min | 82 min |
 | OpenCode → localagent (prefix + verify) | **15/15** | 5.0 min | 83 min |
-| OpenCode → localagent (all fixes) | _running_ | | |
+| OpenCode → localagent (all fixes) | 14/15 | **2.9 min** | **52 min** |
+
+All fixes together: **1.6x faster in total, 1.7x on the median task**, one failure fewer.
+The one failure (t09) is a fair reading of an ambiguous task: the prompt said "returns a JSON list"
+and the model returned a Python list, while the hidden test wanted a JSON string. The prompt has
+since been clarified; the numbers above are from the original wording.
 
 One run per configuration so far; numbers on a laptop vary run to run.
 
