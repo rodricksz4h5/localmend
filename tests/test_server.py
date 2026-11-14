@@ -1,0 +1,96 @@
+"""End-to-end through the proxy with a fake upstream server."""
+import json
+
+import httpx
+from starlette.testclient import TestClient
+
+from localagent.server import Settings, build_app
+
+TOOLS = [{"type": "function", "function": {"name": n}} for n in ("bash", "edit", "read")]
+
+
+def sse(*deltas, finish="stop"):
+    out = ""
+    for d in deltas:
+        out += "data: " + json.dumps({"choices": [{"index": 0, "delta": d, "finish_reason": None}]}) + "\n\n"
+    out += "data: " + json.dumps({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}) + "\n\n"
+    return out + "data: [DONE]\n\n"
+
+
+class FakeUpstream:
+    """Returns scripted responses in order and records what it was sent."""
+
+    def __init__(self, *bodies):
+        self.bodies = list(bodies)
+        self.seen = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append((request.url.path, json.loads(request.content) if request.content else None))
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, stream=httpx.ByteStream(json.dumps({"data": [{"id": "m"}]}).encode()), headers={"content-type": "application/json"})
+        return httpx.Response(200, stream=httpx.ByteStream(self.bodies.pop(0).encode()), headers={"content-type": "text/event-stream"})
+
+
+def client(fake, **kw):
+    app = build_app(Settings(upstream="http://up", **kw), transport=httpx.MockTransport(fake))
+    return TestClient(app)
+
+
+def chat(c, messages):
+    return c.post("/v1/chat/completions", json={"model": "m", "stream": True, "tools": TOOLS, "messages": messages})
+
+
+def edited_history():
+    return [{"role": "system", "content": "sys"}, {"role": "user", "content": "fix it"},
+            {"role": "assistant", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "edit", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "1", "content": "edited"}]
+
+
+def test_passthrough_streams_unchanged():
+    body = sse({"content": "hello"})
+    fake = FakeUpstream(body)
+    r = chat(client(fake), [{"role": "user", "content": "hi"}])
+    assert r.status_code == 200 and r.text == body
+    assert len(fake.seen) == 1
+
+
+def test_get_models_passthrough():
+    fake = FakeUpstream()
+    r = client(fake).get("/v1/models")
+    assert r.json()["data"][0]["id"] == "m"
+
+
+def test_verify_guard_holds_done_and_returns_second_answer():
+    held = sse({"content": "Done."})
+    second = sse({"tool_calls": [{"index": 0, "id": "2", "type": "function",
+                                  "function": {"name": "bash", "arguments": "{\"command\": \"pytest\"}"}}]}, finish="tool_calls")
+    fake = FakeUpstream(held, second)
+    r = chat(client(fake), edited_history())
+    assert r.text == second
+    assert len(fake.seen) == 2
+    sent2 = fake.seen[1][1]["messages"]
+    assert sent2[-2] == {"role": "assistant", "content": "Done."}
+    assert "Verify" in sent2[-1]["content"]
+
+
+def test_verify_guard_passes_tool_calls_through():
+    body = sse({"tool_calls": [{"index": 0, "id": "2", "type": "function",
+                                "function": {"name": "bash", "arguments": "{}"}}]}, finish="tool_calls")
+    fake = FakeUpstream(body)
+    r = chat(client(fake), edited_history())
+    assert r.text == body and len(fake.seen) == 1
+
+
+def test_verify_guard_off():
+    body = sse({"content": "Done."})
+    fake = FakeUpstream(body)
+    r = chat(client(fake, verify=False), edited_history())
+    assert r.text == body and len(fake.seen) == 1
+
+
+def test_trace_written(tmp_path):
+    p = tmp_path / "t.jsonl"
+    fake = FakeUpstream(sse({"content": "x"}))
+    chat(client(fake, trace_path=str(p)), [{"role": "user", "content": "hi"}])
+    rec = json.loads(p.read_text().splitlines()[0])
+    assert rec["request"]["messages"][0]["content"] == "hi" and "data:" in rec["response"]

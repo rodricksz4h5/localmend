@@ -1,0 +1,57 @@
+"""Command line: `localagent serve` and `localagent report`."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from .sse import summarize
+
+
+def serve(a) -> None:
+    import uvicorn
+
+    from .server import Settings, build_app
+
+    s = Settings(upstream=a.upstream, prefix=not a.no_prefix, learn=not a.no_learn,
+                 verify=not a.no_verify, trace_path=a.trace)
+    on = [n for n, v in (("prefix", s.prefix), ("verify", s.verify)) if v]
+    print(f"localagent: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}", file=sys.stderr)
+    uvicorn.run(build_app(s), host=a.host, port=a.port, log_level="warning")
+
+
+def report(a) -> None:
+    n = 0
+    for line in open(a.trace, encoding="utf-8"):
+        r = json.loads(line)
+        if "chat/completions" not in r.get("path", ""):
+            continue
+        n += 1
+        s = summarize(r.get("response", ""))
+        t = s.timings or {}
+        calls = [c["name"] for c in s.tool_calls.values()]
+        print(f"#{n:>3} {r.get('total_s', 0):>7.1f}s  read={t.get('prompt_n', '?'):>6} cached={t.get('cache_n', '?'):>6}  "
+              f"fixes={','.join(r.get('fixes') or []) or '-':<14} calls={calls or '-'}  {s.content[:70]!r}")
+
+
+def main(argv=None) -> None:
+    p = argparse.ArgumentParser(prog="localagent")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sp = sub.add_parser("serve", help="run the proxy")
+    sp.add_argument("--upstream", default="http://127.0.0.1:8080", help="OpenAI-compatible server (llama.cpp, Ollama, vLLM)")
+    sp.add_argument("--host", default="127.0.0.1")
+    sp.add_argument("--port", type=int, default=4141)
+    sp.add_argument("--trace", help="write a JSONL trace of every exchange to this file")
+    sp.add_argument("--no-prefix", action="store_true", help="disable the prefix stabilizer")
+    sp.add_argument("--no-learn", action="store_true", help="only use known patterns, don't learn volatile regions")
+    sp.add_argument("--no-verify", action="store_true", help="disable the verify guard")
+    sp.set_defaults(fn=serve)
+    rp = sub.add_parser("report", help="summarise a trace file")
+    rp.add_argument("trace")
+    rp.set_defaults(fn=report)
+    a = p.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

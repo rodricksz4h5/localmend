@@ -1,0 +1,127 @@
+"""The proxy: OpenAI-compatible endpoint in front of any OpenAI-compatible local server."""
+from __future__ import annotations
+
+import copy
+import json
+import time
+from dataclasses import dataclass
+
+import httpx
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import Response, StreamingResponse
+from starlette.routing import Route
+
+from .fixes import verify
+from .fixes.prefix import PrefixStabilizer
+from .sse import summarize
+from .trace import Trace
+
+HOP_HEADERS = {"host", "content-length", "transfer-encoding", "connection", "accept-encoding"}
+
+
+@dataclass
+class Settings:
+    upstream: str
+    prefix: bool = True
+    learn: bool = True
+    verify: bool = True
+    trace_path: str | None = None
+    timeout: float = 3600.0
+
+
+def _fwd_headers(h) -> dict:
+    return {k: v for k, v in h.items() if k.lower() not in HOP_HEADERS}
+
+
+def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> Starlette:
+    client = httpx.AsyncClient(base_url=settings.upstream.rstrip("/"), timeout=settings.timeout, transport=transport)
+    stabilizer = PrefixStabilizer(learn=settings.learn)
+    trace = Trace(settings.trace_path)
+
+    async def passthrough(request: Request) -> Response:
+        body = await request.body()
+        up = client.build_request(request.method, request.url.path, params=request.query_params,
+                                  content=body or None, headers=_fwd_headers(request.headers))
+        r = await client.send(up, stream=True)
+
+        async def gen():
+            try:
+                async for chunk in r.aiter_raw():
+                    yield chunk
+            finally:
+                await r.aclose()
+
+        return StreamingResponse(gen(), status_code=r.status_code,
+                                 media_type=r.headers.get("content-type"))
+
+    async def chat(request: Request) -> Response:
+        t0 = time.time()
+        raw = await request.body()
+        try:
+            req = json.loads(raw)
+        except ValueError:
+            return await passthrough(request)
+        original = copy.deepcopy(req) if trace.enabled else None
+        fixes: list[str] = []
+        if settings.prefix and stabilizer.apply(req):
+            fixes.append("prefix")
+        headers = _fwd_headers(request.headers)
+        path = request.url.path
+        stream = bool(req.get("stream"))
+        armed = settings.verify and verify.should_arm(req)
+
+        def record(resp_bytes: bytes, extra: dict | None = None):
+            if trace.enabled:
+                trace.write({"t": t0, "path": path, "fixes": fixes, "armed": armed,
+                             "total_s": round(time.time() - t0, 2), "request": original,
+                             "response": resp_bytes.decode("utf-8", "replace"), **(extra or {})})
+
+        if not armed:
+            up = client.build_request("POST", path, json=req, headers=headers)
+            r = await client.send(up, stream=True)
+            buf: list[bytes] = []
+
+            async def gen():
+                try:
+                    async for chunk in r.aiter_raw():
+                        buf.append(chunk)
+                        yield chunk
+                finally:
+                    await r.aclose()
+                    record(b"".join(buf))
+
+            return StreamingResponse(gen(), status_code=r.status_code, media_type=r.headers.get("content-type"))
+
+        # Armed: we must see the whole answer before deciding whether to pass it on.
+        first = await client.post(path, json=req, headers=headers)
+        s = summarize(first.content)
+        if first.status_code != 200 or not s.is_final_answer:
+            record(first.content)
+            return Response(first.content, status_code=first.status_code, media_type=first.headers.get("content-type"))
+        fixes.append("verify")
+        second_req = verify.nudged(req, s.content)
+        up = client.build_request("POST", path, json=second_req, headers=headers)
+        r = await client.send(up, stream=True)
+        buf2: list[bytes] = []
+
+        async def gen2():
+            try:
+                async for chunk in r.aiter_raw():
+                    buf2.append(chunk)
+                    yield chunk
+            finally:
+                await r.aclose()
+                record(b"".join(buf2), {"held_answer": s.content})
+
+        media = r.headers.get("content-type") or ("text/event-stream" if stream else "application/json")
+        return StreamingResponse(gen2(), status_code=r.status_code, media_type=media)
+
+    routes = [
+        Route("/v1/chat/completions", chat, methods=["POST"]),
+        Route("/chat/completions", chat, methods=["POST"]),
+        Route("/{path:path}", passthrough, methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"]),
+    ]
+    app = Starlette(routes=routes)
+    app.state.stabilizer = stabilizer
+    return app

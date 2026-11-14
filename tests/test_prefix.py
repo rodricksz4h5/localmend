@@ -1,0 +1,92 @@
+import copy
+
+from localagent.fixes.prefix import PrefixStabilizer
+
+TOOLS = [{"type": "function", "function": {"name": "bash", "parameters": {}}}]
+BIG_A = "You are a coding agent.\n" + "".join(f"Rule {i}: be careful.\n" for i in range(200))
+BIG_B = "".join(f"Tool guidance {i}: use tools well.\n" for i in range(200))
+
+
+def opencode_req(cwd, task):
+    system = (BIG_A + "Here is some useful information about the environment you are running in:\n<env>\n"
+              f"  Working directory: {cwd}\n  Today's date: Sat Nov 14 2026\n</env>\n" + BIG_B)
+    return {"model": "m", "tools": TOOLS, "messages": [{"role": "system", "content": system},
+                                                        {"role": "user", "content": task}]}
+
+
+def generic_req(volatile, task):
+    system = BIG_A + f"Current folder: {volatile}\nGit branch: main\n" + BIG_B
+    return {"model": "m", "tools": TOOLS, "messages": [{"role": "system", "content": system},
+                                                        {"role": "user", "content": task}]}
+
+
+def test_known_pattern_makes_system_identical_from_first_session():
+    st = PrefixStabilizer()
+    a, b = opencode_req("/w/one", "fix bug"), opencode_req("/w/two", "add feature")
+    assert st.apply(a) and st.apply(b)
+    assert a["messages"][0]["content"] == b["messages"][0]["content"]
+    assert "<env>" not in a["messages"][0]["content"]
+    assert a["messages"][1]["content"].startswith("Here is some useful information")
+    assert "/w/one" in a["messages"][1]["content"] and a["messages"][1]["content"].endswith("fix bug")
+
+
+def test_learns_unknown_volatile_region_after_one_change():
+    st = PrefixStabilizer()
+    r1 = generic_req("/a", "t1")
+    assert st.apply(r1) == []                    # nothing known yet
+    r2 = generic_req("/b", "t2")
+    assert st.apply(r2)                          # learned from the diff
+    r3 = generic_req("/c/deeper/path", "t3")
+    assert st.apply(r3)
+    assert r2["messages"][0]["content"] == r3["messages"][0]["content"]
+    assert "Current folder: /c/deeper/path" in r3["messages"][1]["content"]
+    assert r3["messages"][1]["content"].endswith("t3")
+
+
+def test_same_session_requests_stay_identical():
+    st = PrefixStabilizer()
+    for v in ("/a", "/b"):
+        st.apply(generic_req(v, "x"))
+    turn1 = generic_req("/c", "task")
+    turn2 = copy.deepcopy(generic_req("/c", "task"))
+    turn2["messages"] += [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "more"}]
+    st.apply(turn1)
+    st.apply(turn2)
+    assert turn1["messages"][:2] == turn2["messages"][:2]
+    assert turn2["messages"][3]["content"] == "more"          # later user turns untouched
+
+
+def test_large_change_is_not_treated_as_volatile():
+    st = PrefixStabilizer()
+    st.apply(generic_req("/a", "x"))
+    other = {"model": "m", "tools": TOOLS, "messages": [{"role": "system", "content": "totally different " * 400},
+                                                        {"role": "user", "content": "x"}]}
+    assert st.apply(other) == []
+    assert st.apply(generic_req("/b", "y")) == []
+
+
+def test_different_tool_sets_are_tracked_separately():
+    st = PrefixStabilizer()
+    st.apply(generic_req("/a", "x"))
+    other_tools = generic_req("/b", "y")
+    other_tools["tools"] = [{"type": "function", "function": {"name": "edit", "parameters": {}}}]
+    assert st.apply(other_tools) == []
+
+
+def test_non_string_system_or_missing_user_left_alone():
+    st = PrefixStabilizer()
+    req = {"messages": [{"role": "system", "content": [{"type": "text", "text": "hi"}]}, {"role": "user", "content": "x"}]}
+    before = copy.deepcopy(req)
+    assert st.apply(req) == [] and req == before
+    req = opencode_req("/a", "x")
+    req["messages"] = req["messages"][:1]
+    assert st.apply(req) == []
+
+
+def test_list_content_user_message_gets_text_part():
+    st = PrefixStabilizer()
+    req = opencode_req("/a", "x")
+    req["messages"][1]["content"] = [{"type": "text", "text": "task"}]
+    st.apply(req)
+    parts = req["messages"][1]["content"]
+    assert parts[0]["type"] == "text" and "<env>" in parts[0]["text"] and parts[1]["text"] == "task"

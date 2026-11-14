@@ -1,0 +1,55 @@
+from localagent.fixes import verify
+
+OPENCODE_TOOLS = [{"type": "function", "function": {"name": n}} for n in
+                  ("bash", "edit", "write", "read", "glob", "grep", "todowrite", "task")]
+HERMES_TOOLS = [{"type": "function", "function": {"name": n}} for n in
+                ("terminal", "patch", "write_file", "read_file", "execute_code")]
+
+
+def call(name):
+    return {"role": "assistant", "tool_calls": [{"function": {"name": name, "arguments": "{}"}}]}
+
+
+def tool(): return {"role": "tool", "content": "ok"}
+
+
+def test_tool_name_classification():
+    assert verify.is_edit("edit") and verify.is_edit("write") and verify.is_edit("write_file")
+    assert verify.is_edit("apply_patch") and verify.is_edit("str_replace_editor")
+    assert not verify.is_edit("todowrite") and not verify.is_edit("read") and not verify.is_edit("read_file")
+    assert verify.is_run("bash") and verify.is_run("terminal") and verify.is_run("execute_code")
+    assert not verify.is_run("grep") and not verify.is_run("task")
+
+
+def test_arms_after_edit_without_run():
+    msgs = [{"role": "user", "content": "x"}, call("read"), tool(), call("edit"), tool()]
+    assert verify.should_arm({"tools": OPENCODE_TOOLS, "messages": msgs})
+
+
+def test_not_armed_when_run_follows_edit():
+    msgs = [{"role": "user", "content": "x"}, call("edit"), tool(), call("bash"), tool()]
+    assert not verify.should_arm({"tools": OPENCODE_TOOLS, "messages": msgs})
+
+
+def test_rearms_when_edit_follows_run():
+    msgs = [call("edit"), tool(), call("bash"), tool(), call("edit"), tool()]
+    assert verify.should_arm({"tools": OPENCODE_TOOLS, "messages": msgs})
+
+
+def test_not_armed_without_edits_or_without_run_tool():
+    assert not verify.should_arm({"tools": OPENCODE_TOOLS, "messages": [call("read"), tool()]})
+    no_run = [t for t in OPENCODE_TOOLS if t["function"]["name"] != "bash"]
+    assert not verify.should_arm({"tools": no_run, "messages": [call("edit"), tool()]})
+
+
+def test_hermes_names():
+    assert verify.should_arm({"tools": HERMES_TOOLS, "messages": [call("patch"), tool()]})
+    assert not verify.should_arm({"tools": HERMES_TOOLS, "messages": [call("patch"), tool(), call("terminal"), tool()]})
+
+
+def test_nudged_appends_answer_and_nudge_without_mutating():
+    req = {"messages": [{"role": "user", "content": "x"}]}
+    out = verify.nudged(req, "Done.")
+    assert len(req["messages"]) == 1
+    assert out["messages"][-2] == {"role": "assistant", "content": "Done."}
+    assert out["messages"][-1]["role"] == "user" and "Verify" in out["messages"][-1]["content"]
