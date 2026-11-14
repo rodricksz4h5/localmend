@@ -1,4 +1,4 @@
-"""Command line: `localagent serve` and `localagent report`."""
+"""Command line: `localagent serve`, `localagent doctor` and `localagent report`."""
 from __future__ import annotations
 
 import argparse
@@ -26,10 +26,14 @@ def serve(a) -> None:
     if port_in_use(a.host, a.port):
         sys.exit(f"localagent: something is already listening on {a.host}:{a.port}; pick another --port")
 
+    if a.observe:
+        a.no_prefix = a.no_verify = a.no_sidecalls = True
+        a.trace = a.trace or "localagent-trace.jsonl"
     s = Settings(upstream=a.upstream, prefix=not a.no_prefix, learn=not a.no_learn,
                  verify=not a.no_verify, sidecalls=not a.no_sidecalls, trace_path=a.trace)
     on = [n for n, v in (("prefix", s.prefix), ("verify", s.verify), ("sidecalls", s.sidecalls)) if v]
-    print(f"localagent: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}", file=sys.stderr)
+    print(f"localagent: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}"
+          + (f"  trace: {s.trace_path}" if s.trace_path else ""), file=sys.stderr)
     uvicorn.run(build_app(s), host=a.host, port=a.port, log_level="warning")
 
 
@@ -66,6 +70,8 @@ def main(argv=None) -> None:
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--port", type=int, default=4141)
     sp.add_argument("--trace", help="write a JSONL trace of every exchange to this file")
+    sp.add_argument("--observe", action="store_true",
+                    help="all fixes off, just record a trace (default localagent-trace.jsonl) for `localagent doctor`")
     sp.add_argument("--no-prefix", action="store_true", help="disable the prefix stabilizer")
     sp.add_argument("--no-learn", action="store_true", help="only use known patterns, don't learn volatile regions")
     sp.add_argument("--no-verify", action="store_true", help="disable the verify guard")

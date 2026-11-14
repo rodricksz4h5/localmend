@@ -50,3 +50,17 @@ def test_clean_trace(tmp_path):
     recs = [rec("Stable prompt.", "task", sse(tool="bash")), rec("Stable prompt.", "task", sse("Done."))]
     out = "\n".join(diagnose(load(write(tmp_path, recs))))
     assert "ok cache" in out and "ok verification" in out and "PROBLEM" not in out
+
+
+def test_cli_observe_turns_all_fixes_off(monkeypatch):
+    import localagent.cli as cli
+    seen = {}
+    monkeypatch.setattr(cli, "port_in_use", lambda h, p: False)
+    import uvicorn
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.setdefault("app", app))
+    import localagent.server as server
+    real = server.build_app
+    monkeypatch.setattr(server, "build_app", lambda s, **kw: seen.setdefault("s", s) and real(s, **kw))
+    cli.main(["serve", "--observe", "--trace", "x.jsonl"])
+    s = seen["s"]
+    assert not (s.prefix or s.verify or s.sidecalls) and s.trace_path == "x.jsonl"
