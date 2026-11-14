@@ -34,6 +34,8 @@ def serve(a) -> None:
 
 
 def report(a) -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     n = 0
     for line in open(a.trace, encoding="utf-8"):
         r = json.loads(line)

@@ -54,6 +54,7 @@ def hermes_env(home: Path, base_url: str, model: str, ctx: int) -> dict:
     hh = home / "hermes_home"
     hh.mkdir(parents=True, exist_ok=True)
     (hh / "config.yaml").write_text(
+        "_config_version: 53\n"  # current Hermes schema; an older/missing version triggers a refused migration
         f"model:\n  provider: custom\n  base_url: {base_url}\n  default: {model}\n  context_length: {ctx}\n"
         "terminal:\n  cwd: .\n", encoding="utf-8")
     env = dict(os.environ)
