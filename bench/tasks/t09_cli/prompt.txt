@@ -1,0 +1,1 @@
+Add a --json flag to tool.py: when given, main() prints and returns a JSON list of the upper-cased names (e.g. ["A", "B"]) instead of the comma-joined string.

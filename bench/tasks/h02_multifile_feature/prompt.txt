@@ -1,0 +1,1 @@
+Add an optional integer `priority` field (default 3) to Task. It must survive dump()/load() in todo/store.py (load must still accept old JSON without a priority), and todo/cli.py build() must accept a `--priority N` option.

@@ -4,3 +4,4 @@ __pycache__/
 *.jsonl
 .pytest_cache/
 dist/
+bench/results/

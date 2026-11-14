@@ -1,0 +1,1 @@
+fmt() in money.py formats some amounts wrong (e.g. 5 cents, negative amounts). Fix it to match the docstring.

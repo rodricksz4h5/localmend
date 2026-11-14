@@ -1,0 +1,1 @@
+`python report.py sales.csv` crashes. Make summarize() robust: amounts may have surrounding spaces or decimals, and rows with an empty amount should be skipped. Totals should be numbers (float is fine).

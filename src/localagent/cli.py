@@ -8,10 +8,23 @@ import sys
 from .sse import summarize
 
 
+def port_in_use(host: str, port: int) -> bool:
+    """On Windows a second server can bind a busy port without error and never
+    receive traffic, so check by connecting first."""
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex((host, port)) == 0
+
+
 def serve(a) -> None:
     import uvicorn
 
     from .server import Settings, build_app
+
+    if port_in_use(a.host, a.port):
+        sys.exit(f"localagent: something is already listening on {a.host}:{a.port}; pick another --port")
 
     s = Settings(upstream=a.upstream, prefix=not a.no_prefix, learn=not a.no_learn,
                  verify=not a.no_verify, trace_path=a.trace)
