@@ -11,6 +11,7 @@ def load(d: str) -> dict:
     return {r["task"]: r for r in json.loads((Path(d) / "results.json").read_text())}
 
 
+sys.stdout.reconfigure(encoding="utf-8")
 runs = {Path(d).name: load(d) for d in sys.argv[1:]}
 tasks = sorted(set().union(*[set(r) for r in runs.values()]))
 names = list(runs)

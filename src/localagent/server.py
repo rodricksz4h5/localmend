@@ -12,7 +12,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
-from .fixes import verify
+from .fixes import sidecalls, verify
 from .fixes.prefix import PrefixStabilizer
 from .sse import summarize
 from .trace import Trace
@@ -26,6 +26,7 @@ class Settings:
     prefix: bool = True
     learn: bool = True
     verify: bool = True
+    sidecalls: bool = True
     trace_path: str | None = None
     timeout: float = 3600.0
 
@@ -66,6 +67,8 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         fixes: list[str] = []
         if settings.prefix and stabilizer.apply(req):
             fixes.append("prefix")
+        if settings.sidecalls and (kind := sidecalls.apply(req)):
+            fixes.append(f"side:{kind}")
         headers = _fwd_headers(request.headers)
         path = request.url.path
         stream = bool(req.get("stream"))

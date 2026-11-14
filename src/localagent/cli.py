@@ -27,8 +27,8 @@ def serve(a) -> None:
         sys.exit(f"localagent: something is already listening on {a.host}:{a.port}; pick another --port")
 
     s = Settings(upstream=a.upstream, prefix=not a.no_prefix, learn=not a.no_learn,
-                 verify=not a.no_verify, trace_path=a.trace)
-    on = [n for n, v in (("prefix", s.prefix), ("verify", s.verify)) if v]
+                 verify=not a.no_verify, sidecalls=not a.no_sidecalls, trace_path=a.trace)
+    on = [n for n, v in (("prefix", s.prefix), ("verify", s.verify), ("sidecalls", s.sidecalls)) if v]
     print(f"localagent: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}", file=sys.stderr)
     uvicorn.run(build_app(s), host=a.host, port=a.port, log_level="warning")
 
@@ -58,6 +58,7 @@ def main(argv=None) -> None:
     sp.add_argument("--no-prefix", action="store_true", help="disable the prefix stabilizer")
     sp.add_argument("--no-learn", action="store_true", help="only use known patterns, don't learn volatile regions")
     sp.add_argument("--no-verify", action="store_true", help="disable the verify guard")
+    sp.add_argument("--no-sidecalls", action="store_true", help="don't turn thinking off for title/side requests")
     sp.set_defaults(fn=serve)
     rp = sub.add_parser("report", help="summarise a trace file")
     rp.add_argument("trace")

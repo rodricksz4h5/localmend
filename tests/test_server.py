@@ -94,3 +94,13 @@ def test_trace_written(tmp_path):
     chat(client(fake, trace_path=str(p)), [{"role": "user", "content": "hi"}])
     rec = json.loads(p.read_text().splitlines()[0])
     assert rec["request"]["messages"][0]["content"] == "hi" and "data:" in rec["response"]
+
+
+def test_title_side_call_rewritten():
+    fake = FakeUpstream(sse({"content": "Fix clamp"}))
+    c = client(fake)
+    c.post("/v1/chat/completions", json={"model": "m", "stream": True, "max_tokens": 4096, "messages": [
+        {"role": "system", "content": "You are a title generator. Output only a title."},
+        {"role": "user", "content": "fix clamp"}]})
+    sent = fake.seen[0][1]
+    assert sent["chat_template_kwargs"]["enable_thinking"] is False and sent["max_tokens"] == 64
