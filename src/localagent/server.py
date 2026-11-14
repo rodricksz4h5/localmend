@@ -39,6 +39,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
     client = httpx.AsyncClient(base_url=settings.upstream.rstrip("/"), timeout=settings.timeout, transport=transport)
     stabilizer = PrefixStabilizer(learn=settings.learn)
     trace = Trace(settings.trace_path)
+    sessions = verify.Sessions()
 
     async def passthrough(request: Request) -> Response:
         body = await request.body()
@@ -72,7 +73,9 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         headers = _fwd_headers(request.headers)
         path = request.url.path
         stream = bool(req.get("stream"))
-        armed = settings.verify and verify.should_arm(req)
+        armed = settings.verify and not sessions.nudged_before(req) and verify.should_arm(req)
+        if settings.verify and sessions.wrap_up(req):
+            fixes.append("verify:wrapup")
 
         def record(resp_bytes: bytes, extra: dict | None = None):
             if trace.enabled:
@@ -103,6 +106,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             record(first.content)
             return Response(first.content, status_code=first.status_code, media_type=first.headers.get("content-type"))
         fixes.append("verify")
+        sessions.mark(req)
         second_req = verify.nudged(req, s.content)
         up = client.build_request("POST", path, json=second_req, headers=headers)
         r = await client.send(up, stream=True)

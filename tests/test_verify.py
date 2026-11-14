@@ -52,7 +52,7 @@ def test_nudged_appends_answer_and_nudge_without_mutating():
     out = verify.nudged(req, "Done.")
     assert len(req["messages"]) == 1
     assert out["messages"][-2] == {"role": "assistant", "content": "Done."}
-    assert out["messages"][-1]["role"] == "user" and "Verify" in out["messages"][-1]["content"]
+    assert out["messages"][-1]["role"] == "user" and "ONE quick command" in out["messages"][-1]["content"]
 
 
 import pytest

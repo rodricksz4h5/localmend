@@ -70,7 +70,7 @@ def test_verify_guard_holds_done_and_returns_second_answer():
     assert len(fake.seen) == 2
     sent2 = fake.seen[1][1]["messages"]
     assert sent2[-2] == {"role": "assistant", "content": "Done."}
-    assert "Verify" in sent2[-1]["content"]
+    assert "ONE quick command" in sent2[-1]["content"]
 
 
 def test_verify_guard_passes_tool_calls_through():
@@ -104,3 +104,40 @@ def test_title_side_call_rewritten():
         {"role": "user", "content": "fix clamp"}]})
     sent = fake.seen[0][1]
     assert sent["chat_template_kwargs"]["enable_thinking"] is False and sent["max_tokens"] == 64
+
+
+def _turn(i, name):
+    return [{"role": "assistant", "tool_calls": [{"id": str(i), "type": "function", "function": {"name": name, "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": str(i), "content": "ok"}]
+
+
+def test_verify_nudges_once_then_wraps_up():
+    done = sse({"content": "Done."})
+    run = sse({"tool_calls": [{"index": 0, "id": "9", "type": "function",
+                               "function": {"name": "bash", "arguments": "{}"}}]}, finish="tool_calls")
+    fake = FakeUpstream(done, run, done, done)
+    c = client(fake)
+    h = edited_history()
+    chat(c, h)                                   # nudged: 2 upstream calls
+    assert len(fake.seen) == 2
+    h = h + _turn(2, "bash") + _turn(3, "edit")  # model ran, then edited again
+    r = chat(c, h)                               # unverified again, but already nudged once: passed through
+    assert r.text == done and len(fake.seen) == 3
+    for i in range(4, 8):
+        h = h + _turn(i, "bash")                 # 5 assistant turns since the nudge
+    chat(c, h)
+    sent = fake.seen[-1][1]
+    assert "tools" not in sent and "final answer" in sent["messages"][-1]["content"]
+
+
+def test_verify_new_session_with_same_prompt_starts_fresh():
+    done = sse({"content": "Done."})
+    run = sse({"tool_calls": [{"index": 0, "id": "9", "type": "function",
+                               "function": {"name": "bash", "arguments": "{}"}}]}, finish="tool_calls")
+    fake = FakeUpstream(done, run, done, run)
+    c = client(fake)
+    h = edited_history() + _turn(2, "read") + _turn(3, "edit")
+    chat(c, h)
+    assert len(fake.seen) == 2
+    chat(c, edited_history())                    # rerun: fewer turns than at nudge time
+    assert len(fake.seen) == 4
