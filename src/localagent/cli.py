@@ -49,6 +49,15 @@ def report(a) -> None:
               f"fixes={','.join(r.get('fixes') or []) or '-':<14} calls={calls or '-'}  {s.content[:70]!r}")
 
 
+def doctor(a) -> None:
+    from .doctor import diagnose, load
+
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    for line in diagnose(load(a.trace)):
+        print(line)
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="localagent")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -65,6 +74,9 @@ def main(argv=None) -> None:
     rp = sub.add_parser("report", help="summarise a trace file")
     rp.add_argument("trace")
     rp.set_defaults(fn=report)
+    dp = sub.add_parser("doctor", help="explain where an agent's time went, from a trace")
+    dp.add_argument("trace")
+    dp.set_defaults(fn=doctor)
     a = p.parse_args(argv)
     a.fn(a)
 

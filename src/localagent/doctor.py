@@ -1,0 +1,135 @@
+"""`localagent doctor`: read a trace and explain where an agent's time went.
+
+Works on traces recorded with fixes on or off: it looks at the agent's original
+requests and the server's own timings (llama.cpp reports prompt/cache/generation
+counts per response).
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from dataclasses import dataclass, field
+
+from .fixes import sidecalls, verify
+from .sse import summarize
+
+
+@dataclass
+class Req:
+    total_s: float
+    prompt_n: int
+    cache_n: int
+    prompt_s: float
+    gen_n: int
+    gen_s: float
+    tools_key: str
+    system: str
+    first_user: str
+    side: str | None
+    unverified_final: bool
+    fixes: list = field(default_factory=list)
+
+
+def _text(c) -> str:
+    if isinstance(c, list):
+        return "".join(p.get("text", "") for p in c if isinstance(p, dict))
+    return c or ""
+
+
+def load(path: str) -> list[Req]:
+    out = []
+    for line in open(path, encoding="utf-8"):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        q = r.get("request")
+        if "chat/completions" not in r.get("path", "") or not isinstance(q, dict):
+            continue
+        s = summarize(r.get("response", ""))
+        t = s.timings or {}
+        msgs = q.get("messages") or []
+        system = next((_text(m.get("content")) for m in msgs if m.get("role") == "system"), "")
+        first_user = next((_text(m.get("content")) for m in msgs if m.get("role") == "user"), "")
+        side = sidecalls.classify(copy.deepcopy(q))
+        tools = q.get("tools") or []
+        held = r.get("held_answer") is not None
+        out.append(Req(
+            total_s=float(r.get("total_s") or 0),
+            prompt_n=int(t.get("prompt_n") or 0), cache_n=int(t.get("cache_n") or 0),
+            prompt_s=float(t.get("prompt_ms") or 0) / 1000,
+            gen_n=int(t.get("predicted_n") or 0), gen_s=float(t.get("predicted_ms") or 0) / 1000,
+            tools_key=hashlib.sha1(json.dumps([x.get("function", {}).get("name") for x in tools]).encode()).hexdigest()[:8],
+            system=system, first_user=first_user, side=side[0] if side else None,
+            unverified_final=held or (verify.should_arm(q) and s.is_final_answer),
+            fixes=r.get("fixes") or []))
+    return out
+
+
+def first_diff(a: str, b: str) -> int:
+    n = min(len(a), len(b))
+    for i in range(n):
+        if a[i] != b[i]:
+            return i
+    return n if len(a) != len(b) else -1
+
+
+def diagnose(reqs: list[Req]) -> list[str]:
+    if not reqs:
+        return ["No chat requests in this trace."]
+    lines = []
+    total = sum(r.total_s for r in reqs)
+    prefill = sum(r.prompt_s for r in reqs)
+    agent = [r for r in reqs if not r.side]
+    sides = [r for r in reqs if r.side]
+    sessions = len({r.first_user for r in agent})
+    lines.append(f"{len(reqs)} requests, {sessions} sessions, {total / 60:.1f} min of model time "
+                 f"(requests can overlap; one local GPU serves them one at a time).")
+    if prefill:
+        lines.append(f"Re-reading prompts: {prefill / 60:.1f} min ({prefill / max(total, 1e-9):.0%} of model time).")
+
+    # Cache breaks: same tool set, system prompt differs between consecutive agent requests.
+    breaks = []
+    last: dict[str, Req] = {}
+    for r in agent:
+        p = last.get(r.tools_key)
+        if p and p.system != r.system:
+            i = first_diff(p.system, r.system)
+            breaks.append((i, len(r.system), r.system[max(0, i - 30): i + 50]))
+        last[r.tools_key] = r
+    if breaks:
+        i, n, ctx = breaks[0]
+        lines.append(f"PROBLEM cache: the system prompt changed {len(breaks)} time(s) between requests. "
+                     f"First change at char {i:,} of {n:,} ({i / max(n, 1):.0%} in), so everything after it is "
+                     f"re-read: ...{ctx!r}...")
+        lines.append("  fix: prefix (moves the changing part out of the system prompt)")
+    else:
+        lines.append("ok cache: system prompt is identical across requests.")
+
+    # Side calls
+    if sides:
+        s_time = sum(r.total_s for r in sides)
+        s_gen = sum(r.gen_n for r in sides)
+        kinds = sorted({r.side for r in sides})
+        slow = [r for r in sides if r.total_s > 30]
+        if slow:
+            gen = f"generated {s_gen:,} tokens" if s_gen else "were cut off before finishing"
+            lines.append(f"PROBLEM side calls: {len(sides)} {'/'.join(kinds)} request(s) took {s_time / 60:.1f} min and "
+                         f"{gen} for a few words of output; they share the GPU with the real work.")
+            lines.append("  fix: sidecalls (thinking off + short output cap)")
+        else:
+            lines.append(f"ok side calls: {len(sides)} {'/'.join(kinds)} request(s), {s_time:.0f} s in total.")
+
+    # Unverified "done"
+    finals = [r for r in agent if r.unverified_final]
+    if finals:
+        lines.append(f"PROBLEM unverified finish: {len(finals)} time(s) the model edited files and tried to finish "
+                     f"without running anything since.")
+        lines.append("  fix: verify (asks once to run a check before finishing)")
+    else:
+        lines.append("ok verification: the model ran something after its last edit before finishing.")
+
+    on = sorted({f.split(":")[0] for r in reqs for f in r.fixes})
+    lines.append(f"fixes active in this trace: {', '.join(on) if on else 'none'}")
+    return lines
