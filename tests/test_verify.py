@@ -53,3 +53,18 @@ def test_nudged_appends_answer_and_nudge_without_mutating():
     assert len(req["messages"]) == 1
     assert out["messages"][-2] == {"role": "assistant", "content": "Done."}
     assert out["messages"][-1]["role"] == "user" and "Verify" in out["messages"][-1]["content"]
+
+
+import pytest
+
+# Tool names used by real harnesses: Hermes, OpenCode, Codex, Gemini CLI, editor tools.
+@pytest.mark.parametrize("name,edit,run", [
+    ("terminal", False, True), ("execute_code", False, True), ("patch", True, False),
+    ("write_file", True, False), ("read_file", False, False), ("search_files", False, False),
+    ("bash", False, True), ("edit", True, False), ("write", True, False), ("todowrite", False, False),
+    ("shell", False, True), ("exec_command", False, True), ("apply_patch", True, False),
+    ("run_shell_command", False, True), ("replace", True, False),
+    ("str_replace_based_edit_tool", True, False), ("create_file", True, False),
+])
+def test_harness_tool_names(name, edit, run):
+    assert verify.is_edit(name) is edit and verify.is_run(name) is run

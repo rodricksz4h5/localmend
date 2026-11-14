@@ -6,14 +6,16 @@ and a hidden pytest file (never visible to the agent) grades the result.
     python bench/run.py --label base --base-url http://127.0.0.1:8080/v1 --model qwen
     python bench/run.py --label fixed --base-url http://127.0.0.1:4141/v1 --model qwen
 
-Currently supports the OpenCode harness (`opencode run`). Its config and data
-dirs are isolated per run, so your own OpenCode setup is never touched.
+Harnesses: OpenCode (`opencode run`) and Hermes (`hermes chat -q`). Each run
+gets its own config and data dirs, so your own setup is never touched.
+Hermes needs a server context of at least 64K (its own minimum).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import time
@@ -48,12 +50,30 @@ def opencode_env(home: Path, base_url: str, model: str, ctx: int) -> dict:
     return env
 
 
+def hermes_env(home: Path, base_url: str, model: str, ctx: int) -> dict:
+    hh = home / "hermes_home"
+    hh.mkdir(parents=True, exist_ok=True)
+    (hh / "config.yaml").write_text(
+        f"model:\n  provider: custom\n  base_url: {base_url}\n  default: {model}\n  context_length: {ctx}\n"
+        "terminal:\n  cwd: .\n", encoding="utf-8")
+    env = dict(os.environ)
+    env["HERMES_HOME"] = str(hh)
+    env.setdefault("OPENAI_API_KEY", "local")
+    # Hermes on Windows also writes under these; keep them inside the run dir.
+    for k in ("LOCALAPPDATA", "APPDATA"):
+        env[k] = str(home / k.lower())
+        Path(env[k]).mkdir(parents=True, exist_ok=True)
+    return env
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--label", required=True)
     p.add_argument("--base-url", required=True, help="OpenAI-compatible base URL, e.g. http://127.0.0.1:4141/v1")
     p.add_argument("--model", required=True)
+    p.add_argument("--harness", choices=["opencode", "hermes"], default="opencode")
     p.add_argument("--opencode", default="opencode", help="path to the opencode binary")
+    p.add_argument("--hermes", default="hermes", help="hermes command, e.g. 'python -m hermes_cli.main'")
     p.add_argument("--ctx", type=int, default=20480)
     p.add_argument("--timeout", type=int, default=1800, help="seconds per task")
     p.add_argument("--out", default=str(HERE / "results"))
@@ -62,7 +82,10 @@ def main() -> None:
 
     out = Path(a.out) / a.label
     out.mkdir(parents=True, exist_ok=True)
-    env = opencode_env(out / "_opencode_home", a.base_url, a.model, a.ctx)
+    if a.harness == "opencode":
+        env = opencode_env(out / "_opencode_home", a.base_url, a.model, a.ctx)
+    else:
+        env = hermes_env(out / "_hermes_home", a.base_url, a.model, a.ctx)
     results = []
     for task in sorted((HERE / "tasks").iterdir()):
         if not task.is_dir() or (a.tasks and task.name not in a.tasks):
@@ -75,10 +98,14 @@ def main() -> None:
         git(ws, "-c", "user.email=bench@localhost", "-c", "user.name=bench", "commit", "-qm", "base")
         t0 = time.time()
         try:
-            r = subprocess.run([a.opencode, "run", "--auto", "--format", "json", "-m", f"local/{a.model}",
-                                "--dir", str(ws), (task / "prompt.txt").read_text()],
-                               env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=a.timeout)
+            prompt = (task / "prompt.txt").read_text()
+            if a.harness == "opencode":
+                cmd = [a.opencode, "run", "--auto", "--format", "json", "-m", f"local/{a.model}",
+                       "--dir", str(ws), prompt]
+            else:
+                cmd = [*shlex.split(a.hermes, posix=os.name != "nt"), "chat", "-q", prompt, "--yolo", "--format", "stream-json"]
+            r = subprocess.run(cmd, cwd=ws, env=env, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=a.timeout)
             rc, events = r.returncode, r.stdout
         except subprocess.TimeoutExpired:
             rc, events = "timeout", ""
