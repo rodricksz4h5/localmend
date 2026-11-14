@@ -73,9 +73,12 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         headers = _fwd_headers(request.headers)
         path = request.url.path
         stream = bool(req.get("stream"))
-        armed = settings.verify and not sessions.nudged_before(req) and verify.should_arm(req)
-        if settings.verify and sessions.wrap_up(req):
-            fixes.append("verify:wrapup")
+        nudged_before = settings.verify and sessions.nudged_before(req)
+        armed = settings.verify and not nudged_before and verify.should_arm(req)
+        if nudged_before and sessions.restore(req):
+            fixes.append("verify:keep")
+            if sessions.wrap_up(req):
+                fixes.append("verify:wrapup")
 
         def record(resp_bytes: bytes, extra: dict | None = None):
             if trace.enabled:
@@ -106,7 +109,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             record(first.content)
             return Response(first.content, status_code=first.status_code, media_type=first.headers.get("content-type"))
         fixes.append("verify")
-        sessions.mark(req)
+        sessions.mark(req, s.content)
         second_req = verify.nudged(req, s.content)
         up = client.build_request("POST", path, json=second_req, headers=headers)
         r = await client.send(up, stream=True)

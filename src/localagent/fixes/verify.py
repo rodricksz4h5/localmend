@@ -61,12 +61,13 @@ def should_arm(req: dict) -> bool:
     return bool(req.get("tools")) and has_run_tool(req.get("tools")) and unverified_edit(req.get("messages") or [])
 
 
+def nudge_messages(held_answer: str) -> list[dict]:
+    return [{"role": "assistant", "content": held_answer}, {"role": "user", "content": NUDGE}]
+
+
 def nudged(req: dict, held_answer: str) -> dict:
     out = dict(req)
-    out["messages"] = list(req.get("messages") or []) + [
-        {"role": "assistant", "content": held_answer},
-        {"role": "user", "content": NUDGE},
-    ]
+    out["messages"] = list(req.get("messages") or []) + nudge_messages(held_answer)
     return out
 
 
@@ -87,44 +88,66 @@ def _assistant_turns(messages: list[dict]) -> int:
 class Sessions:
     """Remembers where in each conversation the nudge was given.
 
-    The harness never sees our nudge, so the history alone can't tell us it
-    happened. A conversation is keyed by its first user message; if a later
-    request has fewer assistant turns than at nudge time, it's a new
-    conversation with the same opening (e.g. a rerun) and starts fresh.
+    The harness never sees our nudge: its next request goes on from the
+    model's second answer as if the held answer and nudge never happened. That
+    has two costs: the model forgets it was asked to verify, and the server's
+    prompt cache no longer matches what it just processed (thousands of tokens
+    re-read on a hybrid model). So for the rest of the conversation we put the
+    held answer and nudge back at the same spot: every later request is then a
+    plain extension of what the model has already seen.
+
+    A conversation is keyed by its first user message; if a later request has
+    fewer messages than at nudge time, it's a new conversation with the same
+    opening (e.g. a rerun) and starts fresh.
     """
 
     def __init__(self, size: int = 512):
         self.size = size
-        self.at: dict[str, int] = {}
+        self.at: dict[str, dict] = {}
 
     def _key(self, req: dict) -> str:
         return _first_user(req.get("messages") or [])
 
-    def _turns_since(self, req: dict) -> int | None:
+    def _get(self, req: dict) -> dict | None:
         k = self._key(req)
-        if k not in self.at:
+        e = self.at.get(k)
+        if e is None:
             return None
-        n = _assistant_turns(req.get("messages") or [])
-        if n < self.at[k]:
+        if len(req.get("messages") or []) < e["idx"]:
             del self.at[k]
             return None
-        return n - self.at[k]
+        return e
 
     def nudged_before(self, req: dict) -> bool:
-        return self._turns_since(req) is not None
+        return self._get(req) is not None
 
-    def mark(self, req: dict) -> None:
+    def mark(self, req: dict, held_answer: str) -> None:
         if len(self.at) >= self.size:
             self.at.pop(next(iter(self.at)))
-        self.at[self._key(req)] = _assistant_turns(req.get("messages") or [])
+        msgs = req.get("messages") or []
+        self.at[self._key(req)] = {"idx": len(msgs), "turns": _assistant_turns(msgs),
+                                   "inject": nudge_messages(held_answer)}
+
+    def restore(self, req: dict) -> bool:
+        """Mutates req: re-insert the held answer and nudge where they were."""
+        e = self._get(req)
+        msgs = list(req.get("messages") or [])
+        if e is None or len(msgs) <= e["idx"]:
+            return False
+        req["messages"] = msgs[:e["idx"]] + e["inject"] + msgs[e["idx"]:]
+        return True
 
     def wrap_up(self, req: dict) -> bool:
-        """Mutates req to force a final answer once the budget is spent."""
-        n = self._turns_since(req)
-        if n is None or n < BUDGET or not req.get("tools"):
+        """Mutates req to ask for a final answer once the budget is spent.
+
+        Tools stay in the request (removing them changes the prompt and throws
+        the cache away); tool_choice "none" plus a short note does the job."""
+        e = self._get(req)
+        if e is None or not req.get("tools"):
             return False
-        req.pop("tools", None)
-        req.pop("tool_choice", None)
-        req.pop("parallel_tool_calls", None)
+        harness_turns = _assistant_turns(req.get("messages") or []) - sum(m["role"] == "assistant" for m in e["inject"])
+        if harness_turns - e["turns"] < BUDGET:
+            return False
+        req["tool_choice"] = "none"
         req["messages"] = list(req.get("messages") or []) + [{"role": "user", "content": WRAPUP}]
         return True

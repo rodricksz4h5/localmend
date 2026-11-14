@@ -127,7 +127,25 @@ def test_verify_nudges_once_then_wraps_up():
         h = h + _turn(i, "bash")                 # 5 assistant turns since the nudge
     chat(c, h)
     sent = fake.seen[-1][1]
-    assert "tools" not in sent and "final answer" in sent["messages"][-1]["content"]
+    assert sent["tools"] == TOOLS and sent["tool_choice"] == "none"
+    assert "final answer" in sent["messages"][-1]["content"]
+
+
+def test_verify_keeps_nudge_in_later_requests():
+    done = sse({"content": "Done."})
+    run = sse({"tool_calls": [{"index": 0, "id": "9", "type": "function",
+                               "function": {"name": "bash", "arguments": "{}"}}]}, finish="tool_calls")
+    fake = FakeUpstream(done, run, done)
+    c = client(fake)
+    h = edited_history()
+    chat(c, h)
+    nudge_req = fake.seen[1][1]["messages"]
+    h2 = h + _turn(2, "bash")                    # harness continues from the second answer
+    chat(c, h2)
+    later = fake.seen[2][1]["messages"]
+    # later request = exactly what the model saw at the nudge, then the new turn
+    assert later[:len(nudge_req)] == nudge_req
+    assert later[len(nudge_req):] == _turn(2, "bash")
 
 
 def test_verify_new_session_with_same_prompt_starts_fresh():
