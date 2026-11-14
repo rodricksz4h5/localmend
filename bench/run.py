@@ -116,7 +116,8 @@ def main() -> None:
                        "--dir", str(ws), prompt]
             else:
                 cmd = [*shlex.split(a.hermes, posix=os.name != "nt"), "chat", "-q", prompt, "--yolo", "--format", "stream-json"]
-            r = subprocess.run(cmd, cwd=ws, env=env, capture_output=True, text=True, encoding="utf-8",
+            # Some harnesses (OpenCode 2.x) take the project dir from $PWD, not the process cwd.
+            r = subprocess.run(cmd, cwd=ws, env={**env, "PWD": str(ws)}, capture_output=True, text=True, encoding="utf-8",
                                errors="replace", timeout=a.timeout)
             rc, events = r.returncode, r.stdout
         except subprocess.TimeoutExpired:
