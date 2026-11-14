@@ -47,6 +47,10 @@ def opencode_env(home: Path, base_url: str, model: str, ctx: int) -> dict:
     for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
         env[k] = str(home / k.lower())
     env["OPENCODE_CONFIG"] = str(cfg)
+    # 2.x also reads ~/.claude/skills and ~/AGENTS.md; keep the user's home out of the prompt.
+    for k in ("HOME", "USERPROFILE"):
+        env[k] = str(home / "userhome")
+    (home / "userhome").mkdir(exist_ok=True)
     return env
 
 
@@ -87,6 +91,10 @@ def main() -> None:
         env = opencode_env(out / "_opencode_home", a.base_url, a.model, a.ctx)
     else:
         env = hermes_env(out / "_hermes_home", a.base_url, a.model, a.ctx)
+    oc_major = 1
+    if a.harness == "opencode":
+        v = subprocess.run([a.opencode, "--version"], env=env, capture_output=True, text=True).stdout
+        oc_major = int(v.strip().lstrip("opencode v").split(".")[0] or 1) if v.strip() else 1
     results = []
     for task in sorted((HERE / "tasks").iterdir()):
         if not task.is_dir() or (a.tasks and task.name not in a.tasks):
@@ -100,7 +108,10 @@ def main() -> None:
         t0 = time.time()
         try:
             prompt = (task / "prompt.txt").read_text()
-            if a.harness == "opencode":
+            if a.harness == "opencode" and oc_major >= 2:
+                # 2.x: cwd is the workspace; --standalone avoids the shared background service
+                cmd = [a.opencode, "run", "--standalone", "--auto", "--format", "json", "-m", f"local/{a.model}", prompt]
+            elif a.harness == "opencode":
                 cmd = [a.opencode, "run", "--auto", "--format", "json", "-m", f"local/{a.model}",
                        "--dir", str(ws), prompt]
             else:

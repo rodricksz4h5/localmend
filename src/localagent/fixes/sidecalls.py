@@ -30,6 +30,14 @@ def _system_text(req: dict) -> str:
     return ""
 
 
+# Generic title request: harnesses reword these between versions (OpenCode 1.x
+# "You are a title generator", 2.x "You name conversations ... Reply with a title"),
+# so also match any short tool-less system prompt that talks about a title early on.
+GENERIC_TITLE = re.compile(r"\btitles?\b", re.I)
+GENERIC_MAX_SYSTEM = 4000
+GENERIC_HEAD = 600
+
+
 def classify(req: dict) -> tuple[str, int] | None:
     if req.get("tools"):
         return None
@@ -37,6 +45,8 @@ def classify(req: dict) -> tuple[str, int] | None:
     for name, pat, cap in SIDE_CALLS:
         if pat.search(sys_text):
             return name, cap
+    if 0 < len(sys_text) <= GENERIC_MAX_SYSTEM and GENERIC_TITLE.search(sys_text[:GENERIC_HEAD]):
+        return "title", 64
     return None
 
 
