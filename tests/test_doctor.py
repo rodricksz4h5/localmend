@@ -7,7 +7,7 @@ TOOLS = [{"type": "function", "function": {"name": n}} for n in ("bash", "edit")
 
 def sse(content="", tool=None, timings=None):
     delta = {"content": content} if not tool else {"tool_calls": [{"index": 0, "id": "1", "type": "function",
-                                                                    "function": {"name": tool, "arguments": "{}"}}]}
+                                                                    "function": {"name": tool, "arguments": "{\"path\": \"app.py\"}"}}]}
     out = "data: " + json.dumps({"choices": [{"index": 0, "delta": delta, "finish_reason": None}]}) + "\n\n"
     fin = {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls" if tool else "stop"}]}
     if timings:
@@ -33,7 +33,7 @@ def test_first_diff():
 
 def test_detects_cache_break_side_call_and_unverified(tmp_path):
     edited = ({"role": "assistant", "tool_calls": [{"id": "1", "type": "function",
-                                                     "function": {"name": "edit", "arguments": "{}"}}]},
+                                                     "function": {"name": "edit", "arguments": "{\"path\": \"app.py\"}"}}]},
               {"role": "tool", "tool_call_id": "1", "content": "ok"})
     recs = [
         rec("You are an agent. cwd=/a. Rules...", "task one", sse(tool="bash", timings={"prompt_n": 900, "prompt_ms": 60000})),

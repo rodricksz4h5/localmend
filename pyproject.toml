@@ -1,7 +1,7 @@
 [project]
 name = "localagent"
 version = "0.0.1"
-description = "A local proxy that makes small open models fast and reliable inside coding agents."
+description = "Find out why AI apps are slow on your own hardware, and fix it: a diagnosing proxy for llama.cpp and Ollama."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

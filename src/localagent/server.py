@@ -39,13 +39,14 @@ def _fwd_headers(h) -> dict:
 
 
 def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> Starlette:
-    client = httpx.AsyncClient(base_url=settings.upstream.rstrip("/"), timeout=settings.timeout, transport=transport)
+    client = httpx.AsyncClient(base_url=upstream.base_url(settings.upstream), timeout=settings.timeout,
+                               transport=transport)
     stabilizer = PrefixStabilizer(learn=settings.learn)
     trace = Trace(settings.trace_path)
     sessions = verify.Sessions()
     server_kind: list[str] = []  # detected lazily on the first chat request
     warned: set[str] = set()
-    stats = {"chats": 0}
+    stats = {"chats": 0, "gpu_checked": False}
 
     def warn(key: str, msg: str) -> None:
         warned.add(key)
@@ -53,14 +54,27 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
 
     async def server_type() -> str:
         if not server_kind:
-            server_kind.append(await upstream.detect(client))
+            kind = await upstream.detect(client)
+            if kind is None:          # server not reachable yet: don't remember a guess
+                return upstream.OTHER
+            server_kind.append(kind)
         return server_kind[0]
+
+    def unreachable(e: Exception) -> Response:
+        msg = (f"localagent: can't reach the model server at {upstream.base_url(settings.upstream)} "
+               f"({type(e).__name__}). Is it running? Check --upstream.")
+        print(msg, file=sys.stderr, flush=True)
+        return Response(json.dumps({"error": {"message": msg, "type": "upstream_unreachable"}}),
+                        status_code=502, media_type="application/json")
 
     async def passthrough(request: Request) -> Response:
         body = await request.body()
         up = client.build_request(request.method, request.url.path, params=request.query_params,
                                   content=body or None, headers=_fwd_headers(request.headers))
-        r = await client.send(up, stream=True)
+        try:
+            r = await client.send(up, stream=True)
+        except httpx.TransportError as e:
+            return unreachable(e)
 
         async def gen():
             try:
@@ -78,6 +92,8 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         try:
             req = json.loads(raw)
         except ValueError:
+            return await passthrough(request)
+        if not isinstance(req, dict):
             return await passthrough(request)
         original = copy.deepcopy(req) if trace.enabled else None
         fixes: list[str] = []
@@ -99,9 +115,12 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
 
         sent = req
         kind_now = await server_type()
-        if kind_now == upstream.OLLAMA and "gpu" not in warned and stats["chats"] >= 1:
-            if await upstream.ollama_cpu_only(client):
-                warn("gpu", checks.IGPU_MESSAGE)
+        if kind_now == upstream.OLLAMA and not stats["gpu_checked"] and stats["chats"] >= 1:
+            cpu = await upstream.ollama_cpu_only(client)
+            if cpu is not None:       # a model is loaded: one answer is enough
+                stats["gpu_checked"] = True
+                if cpu:
+                    warn("gpu", checks.IGPU_MESSAGE)
         stats["chats"] += 1
 
         def record(resp_bytes: bytes, extra: dict | None = None):
@@ -115,8 +134,11 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                              "response": resp_bytes.decode("utf-8", "replace"), **(extra or {})})
 
         if not armed:
-            up = client.build_request("POST", path, json=req, headers=headers)
-            r = await client.send(up, stream=True)
+            up = client.build_request("POST", path, json=req, headers=headers, params=request.query_params)
+            try:
+                r = await client.send(up, stream=True)
+            except httpx.TransportError as e:
+                return unreachable(e)
             buf: list[bytes] = []
 
             async def gen():
@@ -131,7 +153,10 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             return StreamingResponse(gen(), status_code=r.status_code, media_type=r.headers.get("content-type"))
 
         # Armed: we must see the whole answer before deciding whether to pass it on.
-        first = await client.post(path, json=req, headers=headers)
+        try:
+            first = await client.post(path, json=req, headers=headers, params=request.query_params)
+        except httpx.TransportError as e:
+            return unreachable(e)
         s = summarize(first.content)
         if first.status_code != 200 or not s.is_final_answer:
             record(first.content)
@@ -139,8 +164,13 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         fixes.append("verify")
         sessions.mark(req, s.content)
         second_req = verify.nudged(req, s.content)
-        up = client.build_request("POST", path, json=second_req, headers=headers)
-        r = await client.send(up, stream=True)
+        up = client.build_request("POST", path, json=second_req, headers=headers, params=request.query_params)
+        try:
+            r = await client.send(up, stream=True)
+        except httpx.TransportError:
+            # The nudge couldn't be sent: hand the model's own answer back unchanged.
+            record(first.content)
+            return Response(first.content, status_code=first.status_code, media_type=first.headers.get("content-type"))
         buf2: list[bytes] = []
 
         async def gen2():

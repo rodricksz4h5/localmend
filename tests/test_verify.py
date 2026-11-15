@@ -7,7 +7,7 @@ HERMES_TOOLS = [{"type": "function", "function": {"name": n}} for n in
 
 
 def call(name):
-    return {"role": "assistant", "tool_calls": [{"function": {"name": name, "arguments": "{}"}}]}
+    return {"role": "assistant", "tool_calls": [{"function": {"name": name, "arguments": "{\"path\": \"app.py\"}"}}]}
 
 
 def tool(): return {"role": "tool", "content": "ok"}
@@ -68,3 +68,21 @@ import pytest
 ])
 def test_harness_tool_names(name, edit, run):
     assert verify.is_edit(name) is edit and verify.is_run(name) is run
+
+
+def test_document_edits_do_not_arm():
+    # a writing app with a shell tool: editing an essay is not "changed code"
+    msgs = [{"role": "user", "content": "improve my essay"},
+            {"role": "assistant", "tool_calls": [{"function": {"name": "edit_document",
+                                                               "arguments": '{"document_id": "d1", "text": "New intro."}'}}]},
+            {"role": "tool", "content": "ok"}]
+    assert not verify.unverified_edit(msgs)
+    msgs[1]["tool_calls"][0]["function"]["arguments"] = '{"path": "notes/essay.md", "content": "x"}'
+    assert not verify.unverified_edit(msgs)
+
+
+def test_patch_without_path_field_still_counts():
+    patch = '{"patch": "*** Begin Patch\n*** Update File: src/pager.py\n@@\n-a\n+b\n*** End Patch"}'
+    msgs = [{"role": "user", "content": "fix"},
+            {"role": "assistant", "tool_calls": [{"function": {"name": "apply_patch", "arguments": patch}}]}]
+    assert verify.unverified_edit(msgs)

@@ -29,7 +29,8 @@ def serve(a) -> None:
     if a.observe:
         a.no_prefix = a.no_verify = a.no_sidecalls = a.no_think_flag = True
         a.trace = a.trace or "localagent-trace.jsonl"
-    s = Settings(upstream=a.upstream, prefix=not a.no_prefix, learn=not a.no_learn,
+    from .upstream import base_url
+    s = Settings(upstream=base_url(a.upstream), prefix=not a.no_prefix, learn=not a.no_learn,
                  verify=not a.no_verify, sidecalls=not a.no_sidecalls, think_flag=not a.no_think_flag,
                  trace_path=a.trace)
     on = [n for n, v in (("prefix", s.prefix), ("verify", s.verify), ("sidecalls", s.sidecalls),

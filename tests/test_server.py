@@ -53,7 +53,7 @@ def chat(c, messages):
 
 def edited_history():
     return [{"role": "system", "content": "sys"}, {"role": "user", "content": "fix it"},
-            {"role": "assistant", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "edit", "arguments": "{}"}}]},
+            {"role": "assistant", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "edit", "arguments": "{\"filePath\": \"src/app.py\"}"}}]},
             {"role": "tool", "tool_call_id": "1", "content": "edited"}]
 
 
@@ -114,8 +114,9 @@ def test_title_side_call_rewritten():
         {"role": "system", "content": "You are a title generator. Output only a title."},
         {"role": "user", "content": "fix clamp"}]})
     sent = fake.seen[0][1]
-    assert sent["chat_template_kwargs"]["enable_thinking"] is False and sent["max_tokens"] == 64
+    assert sent["chat_template_kwargs"]["enable_thinking"] is False
     assert "reasoning_effort" not in sent          # unknown server: only the widely accepted switch
+    assert sent["max_tokens"] == 4096              # ... and no cap, in case the switch is ignored
 
 
 import pytest
@@ -130,10 +131,11 @@ def test_title_side_call_uses_reasoning_effort_on_known_servers(kind):
         {"role": "user", "content": "fix clamp"}]})
     sent = fake.seen[0][1]
     assert sent["reasoning_effort"] == "none" and sent["chat_template_kwargs"]["enable_thinking"] is False
+    assert sent["max_tokens"] == 64
 
 
 def _turn(i, name):
-    return [{"role": "assistant", "tool_calls": [{"id": str(i), "type": "function", "function": {"name": name, "arguments": "{}"}}]},
+    return [{"role": "assistant", "tool_calls": [{"id": str(i), "type": "function", "function": {"name": name, "arguments": "{\"path\": \"app.py\"}"}}]},
             {"role": "tool", "tool_call_id": str(i), "content": "ok"}]
 
 
@@ -275,3 +277,70 @@ def test_observe_turns_think_flag_off_too():
         "/v1/chat/completions", json={"model": "m", "stream": True, "think": False,
                                       "messages": [{"role": "user", "content": "hi"}]})
     assert "reasoning_effort" not in fake.seen[0][1]
+
+
+def test_upstream_given_with_v1_suffix():
+    from localagent.upstream import base_url
+    assert base_url("http://127.0.0.1:11434/v1") == "http://127.0.0.1:11434"
+    assert base_url("http://127.0.0.1:11434/v1/") == "http://127.0.0.1:11434"
+    assert base_url("http://h:8080") == "http://h:8080"
+    fake = FakeUpstream(sse({"content": "x"}))
+    app = build_app(Settings(upstream="http://up/v1"), transport=httpx.MockTransport(fake))
+    chat(TestClient(app), [{"role": "user", "content": "hi"}])
+    assert fake.seen[0][0] == "/v1/chat/completions"
+
+
+class FlakyUpstream(FakeUpstream):
+    """Refuses connections until `up` is set, like a model server that isn't started yet."""
+    up = False
+
+    def __call__(self, request):
+        if not self.up:
+            raise httpx.ConnectError("refused", request=request)
+        return super().__call__(request)
+
+
+def test_unreachable_upstream_gives_clear_502_and_is_redetected_later():
+    fake = FlakyUpstream(sse({"content": "t"}), kind="ollama")
+    c = client(fake)
+    title = {"model": "m", "stream": True, "messages": [
+        {"role": "system", "content": "You are a title generator. Output only a title."},
+        {"role": "user", "content": "x"}]}
+    r = c.post("/v1/chat/completions", json=title)
+    assert r.status_code == 502 and "can't reach the model server" in r.json()["error"]["message"]
+    fake.up = True                                   # Ollama starts later
+    c.post("/v1/chat/completions", json=title)
+    assert fake.seen[-1][1]["reasoning_effort"] == "none"   # detected as Ollama, not stuck on "unknown"
+
+
+def test_gpu_checked_until_a_model_is_loaded_then_never_again():
+    calls = []
+
+    class Counting(FakeUpstream):
+        def __call__(self, request):
+            if request.url.path == "/api/ps":
+                calls.append(1)
+            return super().__call__(request)
+
+    fake = Counting(*[sse({"content": "a"})] * 4, kind="ollama", vram=5)
+    c = client(fake)
+    for _ in range(4):
+        chat(c, [{"role": "user", "content": "hi"}])
+    assert len(calls) == 1
+
+
+def test_two_sessions_with_the_same_opening_never_share_a_nudge():
+    done = sse({"content": "Done."})
+    run = sse({"tool_calls": [{"index": 0, "id": "9", "type": "function",
+                               "function": {"name": "bash", "arguments": "{}"}}]}, finish="tool_calls")
+    fake = FakeUpstream(done, run, run)
+    c = client(fake)
+    a = edited_history()
+    chat(c, a)                                        # session A nudged
+    b = edited_history()
+    b[2] = {"role": "assistant", "tool_calls": [{"id": "1", "type": "function",
+             "function": {"name": "read", "arguments": "{\"path\": \"x.py\"}"}}]}   # B did something else
+    b = b + _turn(5, "bash")
+    chat(c, b)
+    sent = fake.seen[-1][1]["messages"]
+    assert not any(m.get("content", "").startswith("Before you finish") for m in sent if m["role"] == "user")

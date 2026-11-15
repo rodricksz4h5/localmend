@@ -183,6 +183,24 @@ PROBLEM unverified finish: 14 time(s) the model edited files and tried to finish
 `localagent report trace.jsonl` lists every request: time, tokens re-read vs cached,
 and which fixes fired.
 
+**Traces contain your full prompts and the model's answers** (code, file contents,
+anything you typed). They stay on your machine; read one before sharing it.
+
+### Notes
+
+- `--upstream` takes the server address with or without `/v1`.
+- The proxy listens on `127.0.0.1` only, unless you pass `--host`.
+- If the model server isn't running, requests get a clear `502` saying so, and
+  localagent picks the server up as soon as it starts.
+
+### Known limits
+
+- Only `/v1/chat/completions` is inspected. Everything else (Ollama's native `/api/chat`,
+  the Responses API, embeddings) passes through untouched.
+- While verify holds a final answer to check it, the app sees no output until the
+  model's next answer starts. Apps with a short first-byte timeout may give up first.
+- Ollama ignores `tool_choice`, so there the wrap-up is a request, not a rule.
+
 ## Reproduce the benchmark
 
 ```bash

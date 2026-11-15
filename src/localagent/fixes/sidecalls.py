@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 
-from ..upstream import thinking_off
+from ..upstream import LLAMACPP, OLLAMA, thinking_off
 
 # (name, pattern on the system prompt, max_tokens cap; None = keep the app's own limit)
 SIDE_CALLS = [
@@ -66,7 +66,9 @@ def apply(req: dict, server: str = "other") -> str | None:
         return None
     name, cap = hit
     thinking_off(req, server)
-    if cap is None:
+    # Cap the length only where we know the no-thinking switch works: if a server
+    # ignores it, the whole cap goes to reasoning and the title comes back empty.
+    if cap is None or server not in (LLAMACPP, OLLAMA):
         return name
     for k in ("max_tokens", "max_completion_tokens"):
         if k in req:

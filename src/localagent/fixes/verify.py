@@ -14,6 +14,8 @@ the model is asked to wrap up, with tools removed so it must answer in text.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 
 from ..upstream import thinking_off
@@ -40,14 +42,40 @@ def is_run(name: str) -> bool:
     return bool(RUN_RE.search(name or ""))
 
 
+# Only edits of code/config files count: an app that edits documents (notes, essays)
+# and also has a shell tool must not be told to "run the changed code".
+CODE_FILE = re.compile(
+    r"[\w./\\-]+\.(py|pyi|ipynb|js|jsx|ts|tsx|mjs|cjs|go|rs|java|kt|kts|c|h|cc|cpp|cxx|hpp|cs|rb|php|swift|"
+    r"scala|sh|bash|zsh|ps1|lua|r|jl|dart|ex|exs|erl|clj|hs|ml|sql|vue|svelte|m|mm|pl|zig|nim|toml|yaml|yml|"
+    r"json|ini|cfg|gradle|cmake|mk)\b|\bMakefile\b|\bDockerfile\b", re.I)
+
+
+def edits_code(function: dict) -> bool:
+    """Does this edit call touch a code file? Looks at path-like arguments first,
+    then (for patch-style tools without one) at the whole argument text."""
+    args = function.get("arguments") or ""
+    if not isinstance(args, str):
+        args = json.dumps(args)
+    try:
+        parsed = json.loads(args)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        paths = [v for k, v in parsed.items() if isinstance(v, str) and re.search(r"path|file|target", k, re.I)]
+        if paths:
+            return any(CODE_FILE.search(p) for p in paths)
+    return bool(CODE_FILE.search(args))
+
+
 def unverified_edit(messages: list[dict]) -> bool:
     state = None
     for m in messages:
         if m.get("role") != "assistant":
             continue
         for c in m.get("tool_calls") or []:
-            name = (c.get("function") or {}).get("name", "")
-            if is_edit(name):
+            function = c.get("function") or {}
+            name = function.get("name", "")
+            if is_edit(name) and edits_code(function):
                 state = "edited"
             elif is_run(name) and state == "edited":
                 state = "verified"
@@ -104,37 +132,47 @@ class Sessions:
     held answer and nudge back at the same spot: every later request is then a
     plain extension of what the model has already seen.
 
-    A conversation is keyed by its first user message; if a later request has
-    fewer messages than at nudge time, it's a new conversation with the same
-    opening (e.g. a rerun) and starts fresh.
+    A request belongs to a nudged conversation only if its history up to the
+    nudge point is exactly the history the nudge was given in. Two conversations
+    that open with the same message (e.g. "fix the tests" twice in one project)
+    are told apart by what happened after it, so one never gets the other's nudge.
     """
 
     def __init__(self, size: int = 512):
         self.size = size
-        self.at: dict[str, dict] = {}
+        self.at: dict[str, list[dict]] = {}   # first user message -> nudged conversations
+        self.count = 0
 
-    def _key(self, req: dict) -> str:
+    @staticmethod
+    def _key(req: dict) -> str:
         return _first_user(req.get("messages") or [])
 
+    @staticmethod
+    def _sig(messages: list[dict]) -> str:
+        return hashlib.sha1(json.dumps(messages, sort_keys=True, default=str).encode()).hexdigest()
+
     def _get(self, req: dict) -> dict | None:
-        k = self._key(req)
-        e = self.at.get(k)
-        if e is None:
-            return None
-        if len(req.get("messages") or []) < e["idx"]:
-            del self.at[k]
-            return None
-        return e
+        msgs = req.get("messages") or []
+        for e in self.at.get(self._key(req), []):
+            if len(msgs) >= e["idx"] and self._sig(msgs[:e["idx"]]) == e["sig"]:
+                return e
+        return None
 
     def nudged_before(self, req: dict) -> bool:
         return self._get(req) is not None
 
     def mark(self, req: dict, held_answer: str) -> None:
-        if len(self.at) >= self.size:
-            self.at.pop(next(iter(self.at)))
+        if self.count >= self.size:                       # forget the oldest conversation
+            oldest = next(iter(self.at))
+            self.at[oldest].pop(0)
+            if not self.at[oldest]:
+                del self.at[oldest]
+            self.count -= 1
         msgs = req.get("messages") or []
-        self.at[self._key(req)] = {"idx": len(msgs), "turns": _assistant_turns(msgs),
-                                   "inject": nudge_messages(held_answer)}
+        self.at.setdefault(self._key(req), []).append(
+            {"idx": len(msgs), "turns": _assistant_turns(msgs), "sig": self._sig(msgs),
+             "inject": nudge_messages(held_answer)})
+        self.count += 1
 
     def restore(self, req: dict) -> bool:
         """Mutates req: re-insert the held answer and nudge where they were."""
