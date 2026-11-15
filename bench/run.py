@@ -101,6 +101,9 @@ def main() -> None:
             continue
         ws = out / task.name
         shutil.rmtree(ws, ignore_errors=True)
+        if ws.exists():
+            raise SystemExit(f"can't clear {ws} (a file in it is still open, e.g. by a killed agent); "
+                             "close that process or use a new --label")
         shutil.copytree(task / "repo", ws)
         git(ws, "init", "-q")
         git(ws, "add", "-A")

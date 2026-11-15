@@ -17,6 +17,7 @@ Volatile regions are found two ways:
 """
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import re
@@ -24,8 +25,12 @@ import threading
 from dataclasses import dataclass, field
 
 KNOWN_PATTERNS = [
-    # OpenCode
+    # OpenCode 1.x
     re.compile(r"\n?Here is some useful information about the environment you are running in:\n<env>.*?</env>\n?", re.S),
+    # Hermes Agent: workspace snapshot (root, branch, status, recent commits) ...
+    re.compile(r"\nWorkspace \(snapshot at session start[^\n]*\n(?:(?:- |    )[^\n]*\n)*"),
+    # ... and the cwd line in its runtime-environment section
+    re.compile(r"\nCurrent working directory: [^\n]*\n"),
 ]
 
 ANCHOR = 120          # chars of surrounding text used to locate a learned region
@@ -49,26 +54,23 @@ def _text(content) -> str | None:
     return content if isinstance(content, str) else None
 
 
-def _line_bounds(s: str, start: int, end: int) -> tuple[int, int]:
-    start = s.rfind("\n", 0, start) + 1
-    nl = s.find("\n", end)
-    end = len(s) if nl == -1 else nl + 1
-    return start, end
-
-
-def _diff_region(old: str, new: str) -> tuple[int, int] | None:
-    """Smallest line-aligned span of `new` outside the common prefix/suffix."""
-    n = min(len(old), len(new))
-    p = 0
-    while p < n and old[p] == new[p]:
-        p += 1
-    s = 0
-    while s < n - p and old[-1 - s] == new[-1 - s]:
-        s += 1
-    start, end = _line_bounds(new, p, len(new) - s)
-    if end <= start:
-        return None
-    return start, end
+def _diff_regions(old: str, new: str) -> list[tuple[int, int]]:
+    """Changed line spans of `new` (char offsets). Hunks closer than ANCHOR chars
+    are merged, so no region's anchor text contains another volatile part."""
+    a, b = old.splitlines(keepends=True), new.splitlines(keepends=True)
+    offs = [0]
+    for line in b:
+        offs.append(offs[-1] + len(line))
+    spans: list[list[int]] = []
+    for tag, _, _, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        start, end = offs[j1], offs[j2]
+        if spans and start - spans[-1][1] < ANCHOR:
+            spans[-1][1] = max(spans[-1][1], end)
+        else:
+            spans.append([start, end])
+    return [(s, e) for s, e in spans if e > s]
 
 
 class PrefixStabilizer:
@@ -110,17 +112,21 @@ class PrefixStabilizer:
     def _maybe_learn(self, k: _Key, raw: str) -> None:
         if k.last is None or k.last == raw or len(k.regions) >= MAX_REGIONS:
             return
-        span = _diff_region(k.last, raw)
-        if not span:
+        spans = _diff_regions(k.last, raw)
+        if not spans or sum(e - s for s, e in spans) > MAX_REGION_FRAC * len(raw):
             return
-        start, end = span
-        if (end - start) > MAX_REGION_FRAC * len(raw) or start < ANCHOR or len(raw) - end < ANCHOR:
-            return
-        before, after = raw[start - ANCHOR:start], raw[end:end + ANCHOR]
-        # anchors must be unique, or we could cut the wrong place later
-        if raw.count(before) != 1 or raw.count(after) != 1:
-            return
-        k.regions.append(Region(before, after))
+        for start, end in spans:
+            if len(k.regions) >= MAX_REGIONS:
+                return
+            if start < ANCHOR or len(raw) - end < ANCHOR:
+                continue
+            before, after = raw[start - ANCHOR:start], raw[end:end + ANCHOR]
+            # anchors must be unique, or we could cut the wrong place later
+            if raw.count(before) != 1 or raw.count(after) != 1:
+                continue
+            if any(r.before == before for r in k.regions):
+                continue
+            k.regions.append(Region(before, after))
 
     def apply(self, req: dict) -> list[str]:
         """Mutate `req` in place. Returns the moved text chunks (empty if nothing moved)."""

@@ -90,3 +90,39 @@ def test_list_content_user_message_gets_text_part():
     st.apply(req)
     parts = req["messages"][1]["content"]
     assert parts[0]["type"] == "text" and "<env>" in parts[0]["text"] and parts[1]["text"] == "task"
+
+
+def hermes_req(root, commit, task):
+    system = (BIG_A + "Workspace (snapshot at session start - re-check with `git` before acting on it):\n"
+              f"- Root: {root}\n- Branch: master\n- Status: clean\n- Recent commits:\n    {commit} base\n\n"
+              + BIG_B + f"\nCurrent working directory: {root}\n" + BIG_A.replace("Rule", "Env note"))
+    return {"model": "m", "tools": TOOLS, "messages": [{"role": "system", "content": system},
+                                                        {"role": "user", "content": task}]}
+
+
+def test_hermes_known_patterns_from_first_session():
+    st = PrefixStabilizer(learn=False)
+    a, b = hermes_req("C:/w/one", "7e35384", "t1"), hermes_req("C:/w/two", "9525509", "t2")
+    assert st.apply(a) and st.apply(b)
+    assert a["messages"][0]["content"] == b["messages"][0]["content"]
+    u = b["messages"][1]["content"]
+    assert "Root: C:/w/two" in u and "9525509" in u and "Current working directory: C:/w/two" in u
+    assert u.endswith("t2")
+
+
+def multi_req(cwd, stamp, task):
+    system = BIG_A + f"Project: {cwd}\n" + BIG_B + f"Session started: {stamp}\n" + BIG_A.replace("Rule", "More")
+    return {"model": "m", "tools": TOOLS, "messages": [{"role": "system", "content": system},
+                                                        {"role": "user", "content": task}]}
+
+
+def test_learns_two_separate_volatile_regions():
+    st = PrefixStabilizer()
+    st.apply(multi_req("/a", "10:00", "t1"))
+    r2 = multi_req("/b", "11:00", "t2")
+    r3 = multi_req("/c", "12:30", "t3")
+    st.apply(r2)
+    st.apply(r3)
+    assert r2["messages"][0]["content"] == r3["messages"][0]["content"]
+    u = r3["messages"][1]["content"]
+    assert "Project: /c" in u and "Session started: 12:30" in u and u.endswith("t3")
