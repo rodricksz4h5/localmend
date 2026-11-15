@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import re
 
+from ..upstream import thinking_off
+
 # (name, pattern on the system prompt, max_tokens cap)
 SIDE_CALLS = [
     ("title", re.compile(r"\byou are a title generator\b", re.I), 64),
@@ -50,15 +52,13 @@ def classify(req: dict) -> tuple[str, int] | None:
     return None
 
 
-def apply(req: dict) -> str | None:
+def apply(req: dict, server: str = "other") -> str | None:
     """Mutates req for a recognised side call; returns its kind or None."""
     hit = classify(req)
     if not hit:
         return None
     name, cap = hit
-    kw = dict(req.get("chat_template_kwargs") or {})
-    kw["enable_thinking"] = False
-    req["chat_template_kwargs"] = kw
+    thinking_off(req, server)
     for k in ("max_tokens", "max_completion_tokens"):
         if k in req:
             req[k] = min(int(req[k] or cap), cap)

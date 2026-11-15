@@ -12,6 +12,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
+from . import upstream
 from .fixes import sidecalls, verify
 from .fixes.prefix import PrefixStabilizer
 from .sse import summarize
@@ -40,6 +41,12 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
     stabilizer = PrefixStabilizer(learn=settings.learn)
     trace = Trace(settings.trace_path)
     sessions = verify.Sessions()
+    server_kind: list[str] = []  # detected lazily on the first chat request
+
+    async def server_type() -> str:
+        if not server_kind:
+            server_kind.append(await upstream.detect(client))
+        return server_kind[0]
 
     async def passthrough(request: Request) -> Response:
         body = await request.body()
@@ -68,7 +75,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         fixes: list[str] = []
         if settings.prefix and stabilizer.apply(req):
             fixes.append("prefix")
-        if settings.sidecalls and (kind := sidecalls.apply(req)):
+        if settings.sidecalls and (kind := sidecalls.apply(req, await server_type())):
             fixes.append(f"side:{kind}")
         headers = _fwd_headers(request.headers)
         path = request.url.path
@@ -77,7 +84,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         armed = settings.verify and not nudged_before and verify.should_arm(req)
         if nudged_before and sessions.restore(req):
             fixes.append("verify:keep")
-            if sessions.wrap_up(req):
+            if sessions.wrap_up(req, await server_type()):
                 fixes.append("verify:wrapup")
 
         def record(resp_bytes: bytes, extra: dict | None = None):

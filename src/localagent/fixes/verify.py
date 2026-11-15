@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import re
 
+from ..upstream import thinking_off
+
 EDIT_RE = re.compile(r"(^|_)(edit|write|patch|multiedit|apply_patch|str_replace|create_file|replace|insert)($|_)", re.I)
 RUN_RE = re.compile(r"(^|_)(bash|shell|terminal|exec|execute|run|run_command|command|powershell)($|_)", re.I)
 
@@ -137,7 +139,7 @@ class Sessions:
         req["messages"] = msgs[:e["idx"]] + e["inject"] + msgs[e["idx"]:]
         return True
 
-    def wrap_up(self, req: dict) -> bool:
+    def wrap_up(self, req: dict, server: str = "other") -> bool:
         """Mutates req to ask for a final answer once the budget is spent.
 
         Tools stay in the request (removing them changes the prompt and throws
@@ -151,6 +153,6 @@ class Sessions:
         req["tool_choice"] = "none"
         # A short summary needs no long reasoning; on Qwen-style templates this only
         # changes the end of the prompt, so the cache still matches.
-        req["chat_template_kwargs"] = {**(req.get("chat_template_kwargs") or {}), "enable_thinking": False}
+        thinking_off(req, server)
         req["messages"] = list(req.get("messages") or []) + [{"role": "user", "content": WRAPUP}]
         return True

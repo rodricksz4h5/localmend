@@ -20,12 +20,20 @@ def sse(*deltas, finish="stop"):
 class FakeUpstream:
     """Returns scripted responses in order and records what it was sent."""
 
-    def __init__(self, *bodies):
+    def __init__(self, *bodies, kind="other"):
+        self.kind = kind
         self.bodies = list(bodies)
         self.seen = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.seen.append((request.url.path, json.loads(request.content) if request.content else None))
+        if request.url.path in ("/api/version", "/props"):
+            self.seen.pop()
+            if self.kind == "ollama" and request.url.path == "/api/version":
+                return httpx.Response(200, json={"version": "0.40.16"})
+            if self.kind == "llama.cpp" and request.url.path == "/props":
+                return httpx.Response(200, json={"default_generation_settings": {}})
+            return httpx.Response(404)
         if request.url.path.endswith("/models"):
             return httpx.Response(200, stream=httpx.ByteStream(json.dumps({"data": [{"id": "m"}]}).encode()), headers={"content-type": "application/json"})
         return httpx.Response(200, stream=httpx.ByteStream(self.bodies.pop(0).encode()), headers={"content-type": "text/event-stream"})
@@ -104,6 +112,21 @@ def test_title_side_call_rewritten():
         {"role": "user", "content": "fix clamp"}]})
     sent = fake.seen[0][1]
     assert sent["chat_template_kwargs"]["enable_thinking"] is False and sent["max_tokens"] == 64
+    assert "reasoning_effort" not in sent          # unknown server: only the widely accepted switch
+
+
+import pytest
+
+
+@pytest.mark.parametrize("kind", ["ollama", "llama.cpp"])
+def test_title_side_call_uses_reasoning_effort_on_known_servers(kind):
+    fake = FakeUpstream(sse({"content": "Fix clamp"}), kind=kind)
+    c = client(fake)
+    c.post("/v1/chat/completions", json={"model": "m", "stream": True, "messages": [
+        {"role": "system", "content": "You are a title generator. Output only a title."},
+        {"role": "user", "content": "fix clamp"}]})
+    sent = fake.seen[0][1]
+    assert sent["reasoning_effort"] == "none" and sent["chat_template_kwargs"]["enable_thinking"] is False
 
 
 def _turn(i, name):
