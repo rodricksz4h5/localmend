@@ -24,6 +24,15 @@ from pathlib import Path
 HERE = Path(__file__).parent
 
 
+def keep_awake() -> None:
+    """Ask Windows not to sleep (or turn the screen off, which on Modern Standby
+    laptops is the same thing) while this process runs. Ends when it exits."""
+    if os.name == "nt":
+        import ctypes
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x1, 0x2
+        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
+
+
 def git(ws: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=ws, capture_output=True, text=True).stdout
 
@@ -84,6 +93,7 @@ def main() -> None:
     p.add_argument("--out", default=str(HERE / "results"))
     p.add_argument("tasks", nargs="*", help="task names (default: all)")
     a = p.parse_args()
+    keep_awake()
 
     out = Path(a.out) / a.label
     out.mkdir(parents=True, exist_ok=True)
