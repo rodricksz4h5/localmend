@@ -70,10 +70,17 @@ What this means:
 
 One run per configuration; laptop timings vary from run to run.
 
-**Other agents.** Hermes Agent already keeps its prompt prefix stable, verifies its own
-edits and turns thinking off for its titles. `doctor` reports it as healthy, and
-localagent changes nothing there. That is the point of `doctor`: measure first, fix
-only what's broken.
+**Hermes Agent** (3 tasks, 64k context). Hermes already verifies its own edits and keeps its
+prompt stable *within* a session, so `doctor` only flags the cache: each new session puts the
+workspace (path, git status) and cwd into the system prompt, and the server re-reads ~11.6k
+tokens, ~3.3 min of a 6–7 min task. With the prefix fix:
+
+| | passed | first request of a new session | total |
+|---|---|---|---|
+| Hermes → llama.cpp | 3/3 | ~200 s | 20 min |
+| Hermes → localagent | 3/3 | **~14 s** | **13 min** |
+
+Verify never fired on Hermes. That is the point of `doctor`: measure first, fix only what's broken.
 
 ## Quick start
 
