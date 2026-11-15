@@ -30,7 +30,7 @@ def summarize(raw: bytes | str) -> Summary:
         ch = (j.get("choices") or [{}])[0]
         m = ch.get("message") or {}
         s.content = m.get("content") or ""
-        s.reasoning = m.get("reasoning_content") or ""
+        s.reasoning = m.get("reasoning_content") or m.get("reasoning") or ""
         for i, c in enumerate(m.get("tool_calls") or []):
             f = c.get("function") or {}
             s.tool_calls[i] = {"name": f.get("name", ""), "arguments": f.get("arguments", "")}
@@ -51,7 +51,7 @@ def summarize(raw: bytes | str) -> Summary:
         for ch in j.get("choices") or []:
             d = ch.get("delta") or {}
             s.content += d.get("content") or ""
-            s.reasoning += d.get("reasoning_content") or ""
+            s.reasoning += d.get("reasoning_content") or d.get("reasoning") or ""
             for c in d.get("tool_calls") or []:
                 slot = s.tool_calls.setdefault(c.get("index", 0), {"name": "", "arguments": ""})
                 f = c.get("function") or {}

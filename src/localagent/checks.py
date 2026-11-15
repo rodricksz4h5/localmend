@@ -1,0 +1,48 @@
+"""Setup problems we can see from the traffic, with the exact fix.
+
+These are not fixed by the proxy (they live in the server's configuration),
+so they are reported: once on the console while serving, and by `doctor`.
+"""
+from __future__ import annotations
+
+import json
+
+from .sse import Summary
+
+CHARS_PER_TOKEN = 4  # rough; real text/code is 3-5, and we only flag a 2x gap
+
+
+def estimate_tokens(req: dict) -> int:
+    chars = len(json.dumps(req.get("messages") or [], ensure_ascii=False))
+    chars += len(json.dumps(req.get("tools") or [], ensure_ascii=False))
+    return chars // CHARS_PER_TOKEN
+
+
+def tokens_seen(s: Summary) -> int | None:
+    if s.timings and "prompt_n" in s.timings:
+        return int(s.timings.get("prompt_n") or 0) + int(s.timings.get("cache_n") or 0)
+    if s.usage and s.usage.get("prompt_tokens"):
+        return int(s.usage["prompt_tokens"])
+    return None
+
+
+def truncation(req: dict, s: Summary) -> tuple[int, int] | None:
+    """(estimated, seen) if the server evidently dropped most of the prompt."""
+    seen = tokens_seen(s)
+    est = estimate_tokens(req)
+    if seen is None or est < 2000 or seen >= est / 2:
+        return None
+    return est, seen
+
+
+def truncation_message(est: int, seen: int, server: str) -> str:
+    fix = ("Ollama's default context is 4096 tokens. Set OLLAMA_CONTEXT_LENGTH=32768 (or more) "
+           "in the environment and restart Ollama." if server == "ollama" else
+           "Raise the server's context size (e.g. llama-server -c 32768).")
+    return (f"PROBLEM context: the agent sent ~{est:,} tokens but the model saw only {seen:,}. "
+            f"The server is cutting the prompt, so the model loses the agent's instructions and tools. {fix}")
+
+
+IGPU_MESSAGE = ("PROBLEM gpu: Ollama is running this model on the CPU only. On Intel/AMD integrated GPUs "
+                "Ollama skips the GPU unless you set OLLAMA_IGPU_ENABLE=1 and restart it "
+                "(check with `ollama ps`: PROCESSOR should not say 100% CPU).")

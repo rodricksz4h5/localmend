@@ -20,13 +20,16 @@ def sse(*deltas, finish="stop"):
 class FakeUpstream:
     """Returns scripted responses in order and records what it was sent."""
 
-    def __init__(self, *bodies, kind="other"):
-        self.kind = kind
+    def __init__(self, *bodies, kind="other", vram=0):
+        self.kind, self.vram = kind, vram
         self.bodies = list(bodies)
         self.seen = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.seen.append((request.url.path, json.loads(request.content) if request.content else None))
+        if request.url.path == "/api/ps":
+            self.seen.pop()
+            return httpx.Response(200, json={"models": [{"name": "m", "size_vram": self.vram}]})
         if request.url.path in ("/api/version", "/props"):
             self.seen.pop()
             if self.kind == "ollama" and request.url.path == "/api/version":
@@ -183,3 +186,34 @@ def test_verify_new_session_with_same_prompt_starts_fresh():
     assert len(fake.seen) == 2
     chat(c, edited_history())                    # rerun: fewer turns than at nudge time
     assert len(fake.seen) == 4
+
+
+def sse_usage(content, prompt_tokens):
+    out = sse({"content": content})
+    usage = "data: " + json.dumps({"choices": [], "usage": {"prompt_tokens": prompt_tokens}}) + "\n\n"
+    return out.replace("data: [DONE]", usage + "data: [DONE]")
+
+
+def test_warns_once_when_server_cuts_the_prompt(capsys):
+    fake = FakeUpstream(sse_usage("a", 2050), sse_usage("b", 2050), kind="ollama", vram=1)
+    c = client(fake)
+    long = [{"role": "system", "content": "Rule: be careful. " * 2500}, {"role": "user", "content": "hi"}]
+    chat(c, long)
+    chat(c, long)
+    err = capsys.readouterr().err
+    assert err.count("PROBLEM context") == 1 and "OLLAMA_CONTEXT_LENGTH" in err
+    assert "PROBLEM gpu" not in err
+
+
+def test_no_warning_when_prompt_fits(capsys):
+    fake = FakeUpstream(sse_usage("a", 12000))
+    chat(client(fake), [{"role": "system", "content": "Rule: be careful. " * 2500}, {"role": "user", "content": "hi"}])
+    assert "PROBLEM" not in capsys.readouterr().err
+
+
+def test_warns_when_ollama_runs_on_cpu(capsys):
+    fake = FakeUpstream(sse({"content": "a"}), sse({"content": "b"}), kind="ollama", vram=0)
+    c = client(fake)
+    chat(c, [{"role": "user", "content": "hi"}])
+    chat(c, [{"role": "user", "content": "hi"}])
+    assert "OLLAMA_IGPU_ENABLE=1" in capsys.readouterr().err

@@ -37,3 +37,13 @@ def thinking_off(req: dict, kind: str) -> None:
     req["chat_template_kwargs"] = {**(req.get("chat_template_kwargs") or {}), "enable_thinking": False}
     if kind in (LLAMACPP, OLLAMA):
         req["reasoning_effort"] = "none"
+
+
+async def ollama_cpu_only(client: httpx.AsyncClient) -> bool:
+    """True if Ollama has a model loaded with nothing on the GPU (`ollama ps`: 100% CPU)."""
+    try:
+        r = await client.get("/api/ps", timeout=5)
+        models = r.json().get("models") or []
+    except (httpx.HTTPError, ValueError):
+        return False
+    return bool(models) and all(not m.get("size_vram") for m in models)

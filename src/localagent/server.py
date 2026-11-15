@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import sys
 import time
 from dataclasses import dataclass
 
@@ -12,7 +13,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
-from . import upstream
+from . import checks, upstream
 from .fixes import sidecalls, verify
 from .fixes.prefix import PrefixStabilizer
 from .sse import summarize
@@ -42,6 +43,12 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
     trace = Trace(settings.trace_path)
     sessions = verify.Sessions()
     server_kind: list[str] = []  # detected lazily on the first chat request
+    warned: set[str] = set()
+    stats = {"chats": 0}
+
+    def warn(key: str, msg: str) -> None:
+        warned.add(key)
+        print(f"localagent: {msg}", file=sys.stderr, flush=True)
 
     async def server_type() -> str:
         if not server_kind:
@@ -87,9 +94,20 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             if sessions.wrap_up(req, await server_type()):
                 fixes.append("verify:wrapup")
 
+        sent = req
+        kind_now = await server_type()
+        if kind_now == upstream.OLLAMA and "gpu" not in warned and stats["chats"] >= 1:
+            if await upstream.ollama_cpu_only(client):
+                warn("gpu", checks.IGPU_MESSAGE)
+        stats["chats"] += 1
+
         def record(resp_bytes: bytes, extra: dict | None = None):
+            s = summarize(resp_bytes)
+            cut = checks.truncation(sent, s)
+            if cut and "context" not in warned:
+                warn("context", checks.truncation_message(*cut, kind_now))
             if trace.enabled:
-                trace.write({"t": t0, "path": path, "fixes": fixes, "armed": armed,
+                trace.write({"t": t0, "path": path, "fixes": fixes, "armed": armed, "server": kind_now,
                              "total_s": round(time.time() - t0, 2), "request": original,
                              "response": resp_bytes.decode("utf-8", "replace"), **(extra or {})})
 

@@ -11,6 +11,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 
+from . import checks
 from .fixes import sidecalls, verify
 from .sse import summarize
 
@@ -29,6 +30,8 @@ class Req:
     side: str | None
     unverified_final: bool
     fixes: list = field(default_factory=list)
+    cut: tuple | None = None
+    server: str = ""
 
 
 def _text(c) -> str:
@@ -63,7 +66,7 @@ def load(path: str) -> list[Req]:
             tools_key=hashlib.sha1(json.dumps([x.get("function", {}).get("name") for x in tools]).encode()).hexdigest()[:8],
             system=system, first_user=first_user, side=side[0] if side else None,
             unverified_final=held or (verify.should_arm(q) and s.is_final_answer),
-            fixes=r.get("fixes") or []))
+            fixes=r.get("fixes") or [], cut=checks.truncation(q, s), server=r.get("server") or ""))
     return out
 
 
@@ -88,6 +91,12 @@ def diagnose(reqs: list[Req]) -> list[str]:
                  f"(requests can overlap; one local GPU serves them one at a time).")
     if prefill:
         lines.append(f"Re-reading prompts: {prefill / 60:.1f} min ({prefill / max(total, 1e-9):.0%} of model time).")
+
+    cuts = [r for r in reqs if r.cut]
+    if cuts:
+        est, seen = max((r.cut for r in cuts), key=lambda c: c[0] - c[1])
+        lines.append(checks.truncation_message(est, seen, cuts[0].server)
+                     + f" ({len(cuts)} of {len(reqs)} requests were cut.)")
 
     # Cache breaks: same tool set, system prompt differs between consecutive agent requests.
     breaks = []
