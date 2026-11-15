@@ -58,6 +58,10 @@ def doctor(a) -> None:
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    import os
+    if not os.path.exists(a.trace):
+        sys.exit(f"localagent doctor: no trace at {a.trace}. Record one with `localagent serve --observe`, "
+                 "use your agent for a few tasks, then run doctor on the file it prints.")
     for line in diagnose(load(a.trace)):
         print(line)
 
