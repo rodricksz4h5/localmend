@@ -149,5 +149,8 @@ class Sessions:
         if harness_turns - e["turns"] < BUDGET:
             return False
         req["tool_choice"] = "none"
+        # A short summary needs no long reasoning; on Qwen-style templates this only
+        # changes the end of the prompt, so the cache still matches.
+        req["chat_template_kwargs"] = {**(req.get("chat_template_kwargs") or {}), "enable_thinking": False}
         req["messages"] = list(req.get("messages") or []) + [{"role": "user", "content": WRAPUP}]
         return True

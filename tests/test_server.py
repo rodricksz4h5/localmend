@@ -128,6 +128,7 @@ def test_verify_nudges_once_then_wraps_up():
     chat(c, h)
     sent = fake.seen[-1][1]
     assert sent["tools"] == TOOLS and sent["tool_choice"] == "none"
+    assert sent["chat_template_kwargs"]["enable_thinking"] is False
     assert "final answer" in sent["messages"][-1]["content"]
 
 
