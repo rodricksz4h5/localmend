@@ -101,6 +101,22 @@ Verify never fired on Hermes. That is the point of `doctor`: measure first, fix 
   wrap-up now waits (up to 3 more turns) while the model is still editing.
 - Ollama ignores `tool_choice`, so on Ollama the wrap-up is a request, not a rule.
 
+**Gemma 4 E4B on Ollama** (OpenCode 2.3, `gemma4:e4b`, same settings)
+
+| | passed | median per task | total |
+|---|---|---|---|
+| OpenCode → Ollama | 13/15 | 4.0 min | 72 min |
+| OpenCode → localagent → Ollama | **14/15** | **3.6 min** | 70 min |
+
+- **The prefix fix works here.** Gemma is not a hybrid model, so Ollama can reuse the
+  shared part of the prompt. A new session's first request went from **~80 s to ~8 s**, in
+  14 of 14 sessions.
+- **Titles were already cheap** (Gemma thinks briefly), so the sidecalls fix saved little.
+- The total barely moved: the time saved on the cache was spent on the checks that verify
+  asked for, and on one task (h02) where the model kept going for 12 min and still failed.
+  Without localagent it gave up on h02 after announcing "I will start by listing the
+  files…" and never calling a tool.
+
 Ollama's defaults cost more than any of this. localagent warns about both when it sees them:
 
 - **Context 4096**: longer prompts are cut silently from the front. An agent's 10k
@@ -161,5 +177,5 @@ touched. `--harness hermes` runs Hermes Agent instead (needs ≥64k server conte
 ## Status
 
 Early. Works with any OpenAI-compatible chat completions server (streaming and
-non-streaming). Measured with Qwen3.5-4B on OpenCode 1.19 and 2.3 and Hermes Agent,
-served by llama.cpp and Ollama. More models and agents are next.
+non-streaming). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent; llama.cpp
+and Ollama) and Gemma 4 E4B (OpenCode 2.3, Ollama). More models and agents are next.
