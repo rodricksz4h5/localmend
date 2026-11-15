@@ -217,3 +217,21 @@ def test_warns_when_ollama_runs_on_cpu(capsys):
     chat(c, [{"role": "user", "content": "hi"}])
     chat(c, [{"role": "user", "content": "hi"}])
     assert "OLLAMA_IGPU_ENABLE=1" in capsys.readouterr().err
+
+
+def test_verify_wrap_up_waits_while_model_is_fixing():
+    done = sse({"content": "Done."})
+    run = sse({"tool_calls": [{"index": 0, "id": "9", "type": "function",
+                               "function": {"name": "bash", "arguments": "{}"}}]}, finish="tool_calls")
+    fake = FakeUpstream(done, run, done, done, done)
+    c = client(fake)
+    h = edited_history()
+    chat(c, h)
+    for i in range(2, 6):
+        h = h + _turn(i, "bash")
+    h = h + _turn(6, "edit")                     # 5 turns used, but the last one is a fix in progress
+    chat(c, h)
+    assert "tool_choice" not in fake.seen[-1][1]
+    h = h + _turn(7, "bash") + _turn(8, "edit") + _turn(9, "edit")   # 8 turns: hard limit
+    chat(c, h)
+    assert fake.seen[-1][1]["tool_choice"] == "none"

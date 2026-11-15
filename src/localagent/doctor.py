@@ -82,6 +82,11 @@ def diagnose(reqs: list[Req]) -> list[str]:
     if not reqs:
         return ["No chat requests in this trace."]
     lines = []
+    on = sorted({f.split(":")[0] for r in reqs for f in r.fixes})
+
+    def fix(name: str, what: str) -> str:
+        return f"  fix: {name} ({what})" + (" - already on in this trace" if name in on or name[:4] in on else "")
+
     total = sum(r.total_s for r in reqs)
     prefill = sum(r.prompt_s for r in reqs)
     agent = [r for r in reqs if not r.side]
@@ -112,7 +117,7 @@ def diagnose(reqs: list[Req]) -> list[str]:
         lines.append(f"PROBLEM cache: the system prompt changed {len(breaks)} time(s) between requests. "
                      f"First change at char {i:,} of {n:,} ({i / max(n, 1):.0%} in), so everything after it is "
                      f"re-read: ...{ctx!r}...")
-        lines.append("  fix: prefix (moves the changing part out of the system prompt)")
+        lines.append(fix("prefix", "moves the changing part out of the system prompt"))
     else:
         lines.append("ok cache: system prompt is identical across requests.")
 
@@ -126,7 +131,7 @@ def diagnose(reqs: list[Req]) -> list[str]:
             gen = f"generated {s_gen:,} tokens" if s_gen else "were cut off before finishing"
             lines.append(f"PROBLEM side calls: {len(sides)} {'/'.join(kinds)} request(s) took {s_time / 60:.1f} min and "
                          f"{gen} for a few words of output; they share the GPU with the real work.")
-            lines.append("  fix: sidecalls (thinking off + short output cap)")
+            lines.append(fix("sidecalls", "thinking off + short output cap"))
         else:
             lines.append(f"ok side calls: {len(sides)} {'/'.join(kinds)} request(s), {s_time:.0f} s in total.")
 
@@ -135,10 +140,9 @@ def diagnose(reqs: list[Req]) -> list[str]:
     if finals:
         lines.append(f"PROBLEM unverified finish: {len(finals)} time(s) the model edited files and tried to finish "
                      f"without running anything since.")
-        lines.append("  fix: verify (asks once to run a check before finishing)")
+        lines.append(fix("verify", "asks once to run a check before finishing"))
     else:
         lines.append("ok verification: the model ran something after its last edit before finishing.")
 
-    on = sorted({f.split(":")[0] for r in reqs for f in r.fixes})
     lines.append(f"fixes active in this trace: {', '.join(on) if on else 'none'}")
     return lines

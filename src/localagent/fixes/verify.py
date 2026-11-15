@@ -28,7 +28,8 @@ NUDGE = (
     "If it fails, fix the code and check once more."
 )
 WRAPUP = "Stop here and give your final answer now, in a few sentences. Do not call any more tools."
-BUDGET = 5  # assistant turns allowed after the nudge before wrap-up
+BUDGET = 5      # assistant turns allowed after the nudge before wrap-up ...
+MAX_BUDGET = 8  # ... extended up to this while the model is still editing (mid-fix)
 
 
 def is_edit(name: str) -> bool:
@@ -85,6 +86,11 @@ def _first_user(messages: list[dict]) -> str:
 
 def _assistant_turns(messages: list[dict]) -> int:
     return sum(1 for m in messages if m.get("role") == "assistant")
+
+
+def _last_step_edits(messages: list[dict]) -> bool:
+    last = next((m for m in reversed(messages) if m.get("role") == "assistant"), None)
+    return bool(last) and any(is_edit((c.get("function") or {}).get("name", "")) for c in last.get("tool_calls") or [])
 
 
 class Sessions:
@@ -148,7 +154,12 @@ class Sessions:
         if e is None or not req.get("tools"):
             return False
         harness_turns = _assistant_turns(req.get("messages") or []) - sum(m["role"] == "assistant" for m in e["inject"])
-        if harness_turns - e["turns"] < BUDGET:
+        used = harness_turns - e["turns"]
+        if used < BUDGET:
+            return False
+        # Its last step was an edit: it is fixing what the check found. Asking it to
+        # stop now leaves a half-applied fix (seen on OpenCode 2.3 + Ollama, t07).
+        if used < MAX_BUDGET and _last_step_edits(req.get("messages") or []):
             return False
         req["tool_choice"] = "none"
         # A short summary needs no long reasoning; on Qwen-style templates this only

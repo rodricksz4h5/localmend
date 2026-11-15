@@ -82,11 +82,40 @@ tokens, ~3.3 min of a 6–7 min task. With the prefix fix:
 
 Verify never fired on Hermes. That is the point of `doctor`: measure first, fix only what's broken.
 
+**Ollama** (OpenCode 2.3, same model as `qwen3.5:4b`, Ollama 0.40, iGPU on, 20k context)
+
+| | passed | median per task | total |
+|---|---|---|---|
+| OpenCode → Ollama | 14/15 | 11.1 min | 166 min |
+| OpenCode → localagent → Ollama | 13/15 | **3.3 min** | **75 min** |
+
+- **2.2x faster, almost all from the title fix.** Each title took ~7 min of thinking
+  (5–9k tokens). Meanwhile OpenCode's real request waited, timed out after 5 min, and was
+  sent again. With localagent a title takes ~8 s.
+- **The prefix fix does nothing on Ollama with this model.** Ollama can't reuse part of
+  a prompt for hybrid models like Qwen3.5: any difference means a full re-read (~10–20 s
+  here), even when only the first user message changed. It doesn't hurt either.
+- **The two failures with localagent:** in t02 the model "checked" by writing a test file
+  with its own copy of the function and never ran it, then said the tests passed. In t07
+  the wrap-up asked the model to stop while it was fixing a bug its check had found. The
+  wrap-up now waits (up to 3 more turns) while the model is still editing.
+- Ollama ignores `tool_choice`, so on Ollama the wrap-up is a request, not a rule.
+
+Ollama's defaults cost more than any of this. localagent warns about both when it sees them:
+
+- **Context 4096**: longer prompts are cut silently from the front. An agent's 10k
+  system prompt arrives as 2k, so the model never sees its instructions or tools.
+  Set `OLLAMA_CONTEXT_LENGTH=32768` (or at least 20k).
+- **No iGPU**: on Intel iGPUs Ollama runs on the CPU unless `OLLAMA_IGPU_ENABLE=1`.
+  On this laptop that took prompt reading from 54 to 88 tokens/s.
+
 ## Quick start
 
 ```bash
 # 1. a local model server, e.g. llama.cpp
 llama-server -m Qwen3.5-4B-Q4_K_M.gguf --jinja -ngl 99 -c 20480 --port 8080
+
+#    or Ollama: OLLAMA_CONTEXT_LENGTH=32768 OLLAMA_IGPU_ENABLE=1 ollama serve   (upstream :11434)
 
 # 2. the proxy
 uvx --from git+https://github.com/<owner>/localagent localagent serve --upstream http://127.0.0.1:8080
@@ -132,5 +161,5 @@ touched. `--harness hermes` runs Hermes Agent instead (needs ≥64k server conte
 ## Status
 
 Early. Works with any OpenAI-compatible chat completions server (streaming and
-non-streaming). Measured with Qwen3.5-4B on OpenCode 1.19 and 2.3, and Hermes Agent.
-More models and agents are next.
+non-streaming). Measured with Qwen3.5-4B on OpenCode 1.19 and 2.3 and Hermes Agent,
+served by llama.cpp and Ollama. More models and agents are next.
