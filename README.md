@@ -189,7 +189,8 @@ anything you typed). They stay on your machine; read one before sharing it.
 ### Notes
 
 - `--upstream` takes the server address with or without `/v1`.
-- The proxy listens on `127.0.0.1` only, unless you pass `--host`.
+- The proxy listens on `127.0.0.1` only. `--host 0.0.0.0` makes it reachable from your
+  network **without any password**, so anyone there could use your model through it.
 - If the model server isn't running, requests get a clear `502` saying so, and
   localagent picks the server up as soon as it starts.
 
