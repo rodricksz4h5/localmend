@@ -29,6 +29,7 @@ class Settings:
     learn: bool = True
     verify: bool = True
     sidecalls: bool = True
+    think_flag: bool = True
     trace_path: str | None = None
     timeout: float = 3600.0
 
@@ -84,6 +85,8 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             fixes.append("prefix")
         if settings.sidecalls and (kind := sidecalls.apply(req, await server_type())):
             fixes.append(f"side:{kind}")
+        elif settings.think_flag and sidecalls.honour_think_flag(req, await server_type()):
+            fixes.append("think:off")
         headers = _fwd_headers(request.headers)
         path = request.url.path
         stream = bool(req.get("stream"))

@@ -15,10 +15,13 @@ import re
 
 from ..upstream import thinking_off
 
-# (name, pattern on the system prompt, max_tokens cap)
+# (name, pattern on the system prompt, max_tokens cap; None = keep the app's own limit)
 SIDE_CALLS = [
     ("title", re.compile(r"\byou are a title generator\b", re.I), 64),
     ("title", re.compile(r"^\s*generate a (short|brief|concise)[^.\n]{0,40}\btitle\b", re.I), 64),
+    # Odysseus: extracts facts about the user after each exchange. Its answer is a
+    # JSON list that can be long, so only thinking is turned off.
+    ("memory", re.compile(r"\byou are a memory extraction assistant\b", re.I), None),
 ]
 
 
@@ -35,7 +38,11 @@ def _system_text(req: dict) -> str:
 # Generic title request: harnesses reword these between versions (OpenCode 1.x
 # "You are a title generator", 2.x "You name conversations ... Reply with a title"),
 # so also match any short tool-less system prompt that talks about a title early on.
-GENERIC_TITLE = re.compile(r"\btitles?\b", re.I)
+# "title" must be what the model is asked to produce, not any mention of the word
+# (Odysseus' memory prompt lists "job title" as an example of a fact).
+GENERIC_TITLE = re.compile(
+    r"\b(generate|create|write|reply with|respond with|output|return|give|suggest|provide|produce)\b"
+    r"[^.\n]{0,40}\btitles?\b|\btitles? (for|of) (this|the|a) (conversation|chat|thread|session)\b", re.I)
 GENERIC_MAX_SYSTEM = 4000
 GENERIC_HEAD = 600
 
@@ -59,9 +66,21 @@ def apply(req: dict, server: str = "other") -> str | None:
         return None
     name, cap = hit
     thinking_off(req, server)
+    if cap is None:
+        return name
     for k in ("max_tokens", "max_completion_tokens"):
         if k in req:
             req[k] = min(int(req[k] or cap), cap)
     if "max_tokens" not in req and "max_completion_tokens" not in req:
         req["max_tokens"] = cap
     return name
+
+
+def honour_think_flag(req: dict, server: str = "other") -> bool:
+    """The app asked for no thinking with Ollama's native `think: false`, which
+    Ollama's OpenAI-style endpoint ignores (and llama.cpp doesn't know). Send the
+    switch the server does understand. Only acts on an explicit false."""
+    if req.get("think") is not False:
+        return False
+    thinking_off(req, server)
+    return True

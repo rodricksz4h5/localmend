@@ -32,6 +32,10 @@ class Req:
     fixes: list = field(default_factory=list)
     cut: tuple | None = None
     server: str = ""
+    thought_anyway: int = 0   # reasoning chars returned although the app sent think: false
+
+
+NO_TOOLS = hashlib.sha1(b"[]").hexdigest()[:8]
 
 
 def _text(c) -> str:
@@ -66,7 +70,8 @@ def load(path: str) -> list[Req]:
             tools_key=hashlib.sha1(json.dumps([x.get("function", {}).get("name") for x in tools]).encode()).hexdigest()[:8],
             system=system, first_user=first_user, side=side[0] if side else None,
             unverified_final=held or (verify.should_arm(q) and s.is_final_answer),
-            fixes=r.get("fixes") or [], cut=checks.truncation(q, s), server=r.get("server") or ""))
+            fixes=r.get("fixes") or [], cut=checks.truncation(q, s), server=r.get("server") or "",
+            thought_anyway=len(s.reasoning) if q.get("think") is False else 0))
     return out
 
 
@@ -85,7 +90,7 @@ def diagnose(reqs: list[Req]) -> list[str]:
     on = sorted({f.split(":")[0] for r in reqs for f in r.fixes})
 
     def fix(name: str, what: str) -> str:
-        return f"  fix: {name} ({what})" + (" - already on in this trace" if name in on or name[:4] in on else "")
+        return f"  fix: {name} ({what})" + (" - already on in this trace" if name in on or name[:4] in on or name[:5] in on else "")
 
     total = sum(r.total_s for r in reqs)
     prefill = sum(r.prompt_s for r in reqs)
@@ -130,10 +135,21 @@ def diagnose(reqs: list[Req]) -> list[str]:
         if slow:
             gen = f"generated {s_gen:,} tokens" if s_gen else "were cut off before finishing"
             lines.append(f"PROBLEM side calls: {len(sides)} {'/'.join(kinds)} request(s) took {s_time / 60:.1f} min and "
-                         f"{gen} for a few words of output; they share the GPU with the real work.")
+                         f"{gen} for a short answer; they share the GPU with the real work.")
             lines.append(fix("sidecalls", "thinking off + short output cap"))
         else:
             lines.append(f"ok side calls: {len(sides)} {'/'.join(kinds)} request(s), {s_time:.0f} s in total.")
+
+    # The app turned thinking off, the server thought anyway
+    ignored = [r for r in reqs if r.thought_anyway]
+    asked = [r for r in reqs if r.fixes and "think:off" in r.fixes]
+    if ignored:
+        lines.append(f"PROBLEM thinking: the app asked for no thinking (`think: false`) but the server thought anyway "
+                     f"in {len(ignored)} of {len(reqs)} requests ({sum(r.total_s for r in ignored) / 60:.1f} min). "
+                     f"Ollama's OpenAI-style endpoint ignores `think`.")
+        lines.append(fix("think-flag", "sends the server's own no-thinking switch"))
+    elif asked:
+        lines.append(f"ok thinking: `think: false` was passed on to the server in {len(asked)} request(s).")
 
     # Unverified "done"
     finals = [r for r in agent if r.unverified_final]
@@ -141,8 +157,10 @@ def diagnose(reqs: list[Req]) -> list[str]:
         lines.append(f"PROBLEM unverified finish: {len(finals)} time(s) the model edited files and tried to finish "
                      f"without running anything since.")
         lines.append(fix("verify", "asks once to run a check before finishing"))
-    else:
+    elif any(r.tools_key != NO_TOOLS for r in agent):
         lines.append("ok verification: the model ran something after its last edit before finishing.")
+    else:
+        lines.append("ok verification: no tool use in this trace (plain chat), nothing to check.")
 
     lines.append(f"fixes active in this trace: {', '.join(on) if on else 'none'}")
     return lines

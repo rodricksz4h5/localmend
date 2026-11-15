@@ -27,11 +27,13 @@ def serve(a) -> None:
         sys.exit(f"localagent: something is already listening on {a.host}:{a.port}; pick another --port")
 
     if a.observe:
-        a.no_prefix = a.no_verify = a.no_sidecalls = True
+        a.no_prefix = a.no_verify = a.no_sidecalls = a.no_think_flag = True
         a.trace = a.trace or "localagent-trace.jsonl"
     s = Settings(upstream=a.upstream, prefix=not a.no_prefix, learn=not a.no_learn,
-                 verify=not a.no_verify, sidecalls=not a.no_sidecalls, trace_path=a.trace)
-    on = [n for n, v in (("prefix", s.prefix), ("verify", s.verify), ("sidecalls", s.sidecalls)) if v]
+                 verify=not a.no_verify, sidecalls=not a.no_sidecalls, think_flag=not a.no_think_flag,
+                 trace_path=a.trace)
+    on = [n for n, v in (("prefix", s.prefix), ("verify", s.verify), ("sidecalls", s.sidecalls),
+                                    ("think-flag", s.think_flag)) if v]
     print(f"localagent: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}"
           + (f"  trace: {s.trace_path}" if s.trace_path else ""), file=sys.stderr)
     uvicorn.run(build_app(s), host=a.host, port=a.port, log_level="warning")
@@ -80,6 +82,8 @@ def main(argv=None) -> None:
     sp.add_argument("--no-learn", action="store_true", help="only use known patterns, don't learn volatile regions")
     sp.add_argument("--no-verify", action="store_true", help="disable the verify guard")
     sp.add_argument("--no-sidecalls", action="store_true", help="don't turn thinking off for title/side requests")
+    sp.add_argument("--no-think-flag", action="store_true",
+                    help="don't translate an app's `think: false` into the server's own no-thinking switch")
     sp.set_defaults(fn=serve)
     rp = sub.add_parser("report", help="summarise a trace file")
     rp.add_argument("trace")

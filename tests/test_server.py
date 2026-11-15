@@ -235,3 +235,43 @@ def test_verify_wrap_up_waits_while_model_is_fixing():
     h = h + _turn(7, "bash") + _turn(8, "edit") + _turn(9, "edit")   # 8 turns: hard limit
     chat(c, h)
     assert fake.seen[-1][1]["tool_choice"] == "none"
+
+
+def test_memory_extraction_gets_thinking_off_but_keeps_its_length():
+    fake = FakeUpstream(sse({"content": "[]"}), kind="ollama")
+    c = client(fake)
+    c.post("/v1/chat/completions", json={"model": "m", "stream": True, "max_tokens": 4096, "messages": [
+        {"role": "system", "content": "You are a memory extraction assistant. Good examples: name, job title, city."},
+        {"role": "user", "content": "Conversation to analyze: ..."}]})
+    sent = fake.seen[0][1]
+    assert sent["reasoning_effort"] == "none" and sent["max_tokens"] == 4096
+
+
+def test_mentioning_job_title_is_not_a_title_request():
+    from localagent.fixes import sidecalls
+    req = {"messages": [{"role": "system", "content": "Extract facts such as name and job title."},
+                        {"role": "user", "content": "x"}]}
+    assert sidecalls.classify(req) is None
+
+
+def test_app_think_false_is_translated_for_the_server():
+    fake = FakeUpstream(sse({"content": "hi"}), kind="ollama")
+    chat_req = {"model": "m", "stream": True, "think": False, "messages": [{"role": "user", "content": "hi"}]}
+    client(fake).post("/v1/chat/completions", json=chat_req)
+    assert fake.seen[0][1]["reasoning_effort"] == "none"
+
+
+def test_think_true_or_missing_is_left_alone():
+    for extra in ({"think": True}, {}):
+        fake = FakeUpstream(sse({"content": "hi"}), kind="ollama")
+        client(fake).post("/v1/chat/completions", json={"model": "m", "stream": True, **extra,
+                                                       "messages": [{"role": "user", "content": "hi"}]})
+        assert "reasoning_effort" not in fake.seen[0][1]
+
+
+def test_observe_turns_think_flag_off_too():
+    fake = FakeUpstream(sse({"content": "hi"}), kind="ollama")
+    client(fake, prefix=False, verify=False, sidecalls=False, think_flag=False).post(
+        "/v1/chat/completions", json={"model": "m", "stream": True, "think": False,
+                                      "messages": [{"role": "user", "content": "hi"}]})
+    assert "reasoning_effort" not in fake.seen[0][1]

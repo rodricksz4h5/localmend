@@ -32,9 +32,10 @@ laptop and three things go wrong. None of them are the model being too dumb:
 | **doctor** | `localagent doctor trace.jsonl` reads a recorded session and tells you which of these problems your agent has, where in the prompt the cache breaks, and how much time each one cost. | — |
 | **prefix** fix | Moves the changing parts of the system prompt (date, cwd, env block) into the first user message, so the prefix is byte-identical across sessions. Known patterns plus automatic learning of the volatile region. | new session's first request: 167 s → 6.6 s |
 | **verify** fix | If the model edited files, ran nothing since, and is about to give its final answer, the answer is held and the model is asked once to run one quick check. A few turns later it is asked to wrap up. The agent never sees any of this, and the server's prompt cache stays valid throughout. | failures 3 → 0 on OpenCode 2.3 |
-| **sidecalls** fix | Recognised side requests (title generation) get thinking off and a short output cap. Agent turns are never touched. | title: 100–800 s → ~10 s |
+| **sidecalls** fix | Recognised side requests (title generation, memory extraction) get thinking off; titles also get a short output cap. Agent turns are never touched. | title: 100–800 s → ~10 s |
+| **think-flag** fix | If the app asks for no thinking with `think: false`, which Ollama's OpenAI-style endpoint silently ignores, the server's own switch is sent instead. Only acts on an explicit `false`. | Odysseus chat: 2.7x less waiting |
 
-Every fix is on by default and can be switched off (`--no-prefix`, `--no-verify`, `--no-sidecalls`).
+Every fix is on by default and can be switched off (`--no-prefix`, `--no-verify`, `--no-sidecalls`, `--no-think-flag`).
 
 ## Results
 
@@ -117,6 +118,25 @@ Verify never fired on Hermes. That is the point of `doctor`: measure first, fix 
   Without localagent it gave up on h02 after announcing "I will start by listing the
   files…" and never calling a tool.
 
+**Odysseus** (chat workspace, not a coding agent; Qwen3.5-4B on Ollama). 3 chats,
+7 messages, sent through Odysseus' own chat API:
+
+| | total wait | memory side requests |
+|---|---|---|
+| Odysseus → Ollama | 10.1 min | 2 requests, 3.2 min, both cut off unfinished |
+| Odysseus → localagent → Ollama | **3.8 min** | 2 requests, 13 s |
+
+- Odysseus sends `think: false` on every request (its default), but Ollama's
+  OpenAI-style endpoint ignores `think`, so every answer reasoned anyway, up to 840
+  tokens for a two-sentence reply. `doctor` reports this as `PROBLEM thinking`.
+- After each exchange Odysseus asks the model to extract facts about the user. With
+  thinking on, these took 51–140 s and never finished.
+- Not fixed: Odysseus adds rule sections to its system prompt depending on the
+  message, so ~30% of model time is still re-reading. The prompt is short (~1–2k tokens),
+  so this costs seconds, not minutes.
+- Some replies in both runs were Odysseus asking for approval to run a tool, which the
+  test script doesn't answer. Both runs send the same messages.
+
 Ollama's defaults cost more than any of this. localagent warns about both when it sees them:
 
 - **Context 4096**: longer prompts are cut silently from the front. An agent's 10k
@@ -178,4 +198,5 @@ touched. `--harness hermes` runs Hermes Agent instead (needs ≥64k server conte
 
 Early. Works with any OpenAI-compatible chat completions server (streaming and
 non-streaming). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent; llama.cpp
-and Ollama) and Gemma 4 E4B (OpenCode 2.3, Ollama). More models and agents are next.
+and Ollama), Gemma 4 E4B (OpenCode 2.3, Ollama) and Odysseus (Qwen3.5-4B, Ollama).
+More models and apps are next.
