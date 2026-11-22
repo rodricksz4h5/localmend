@@ -79,20 +79,6 @@ def load(path: str) -> list[Req]:
     return out
 
 
-def _as_openai(messages: list[dict]) -> list[dict]:
-    """Anthropic history in the OpenAI shape that verify reads (tool_use -> tool_calls)."""
-    out = []
-    for m in messages:
-        c = m.get("content")
-        if m.get("role") == "assistant" and isinstance(c, list):
-            calls = [{"function": {"name": b.get("name", ""), "arguments": json.dumps(b.get("input") or {})}}
-                     for b in c if isinstance(b, dict) and b.get("type") == "tool_use"]
-            out.append({"role": "assistant", "tool_calls": calls})
-        else:
-            out.append({"role": m.get("role")})
-    return out
-
-
 def _load_anthropic(r: dict, q: dict) -> Req:
     raw = r.get("response", "")
     u = anthropic.usage(raw)
@@ -103,8 +89,8 @@ def _load_anthropic(r: dict, q: dict) -> Req:
     msgs = q.get("messages") or []
     first_user = next((_text(m.get("content")) for m in msgs if m.get("role") == "user"), "")
     tools = q.get("tools") or []
-    oa = {"tools": [{"function": {"name": t.get("name", "")}} for t in tools], "messages": _as_openai(msgs)}
     final = stop == "end_turn" and not called
+    held = r.get("held_answer") is not None
     return Req(
         total_s=float(r.get("total_s") or 0),
         prompt_n=int(u.get("input_tokens") or 0), cache_n=int(u.get("cache_read_input_tokens") or 0),
@@ -112,7 +98,7 @@ def _load_anthropic(r: dict, q: dict) -> Req:
         gen_n=int(u.get("output_tokens") or 0), gen_s=0.0,
         tools_key=hashlib.sha1(json.dumps([t.get("name") for t in tools]).encode()).hexdigest()[:8],
         system=system, first_user=first_user, side=None,
-        unverified_final=bool(tools) and final and verify.should_arm(oa),
+        unverified_final=held or (final and verify.should_arm(q)),
         fixes=r.get("fixes") or [], server=r.get("server") or "",
         rejected_system="sysmerge" in (r.get("fixes") or []) or (
             (r.get("status") or 200) >= 400 and bool(sysmerge.REJECTED.search(raw))))

@@ -117,3 +117,189 @@ def test_through_the_proxy_and_switched_off_with_no_prefix():
     c = TestClient(build_app(Settings(upstream="http://up", prefix=False), transport=httpx.MockTransport(upstream(seen))))
     c.post("/v1/messages", json=cc("C--a"))
     assert seen[0] == cc("C--a")
+
+
+# ---- verify guard on /v1/messages ----
+
+from localagent.fixes import verify  # noqa: E402
+
+CC_TOOLS = [{"name": n, "input_schema": {"type": "object"}} for n in ("Bash", "Read", "Edit", "Write")]
+
+
+def sse_answer(text=None, tool=None):
+    """A streamed Anthropic reply: a final text answer, or a tool call."""
+    ev = [("message_start", {"type": "message_start", "message": {"usage": {"input_tokens": 10}}})]
+    if tool:
+        ev += [("content_block_start", {"type": "content_block_start", "index": 0,
+                                        "content_block": {"type": "tool_use", "id": "t9", "name": tool, "input": {}}}),
+               ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use"}})]
+    else:
+        ev += [("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+               ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
+               ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}})]
+    body = "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in ev)
+    return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
+
+
+class Upstream:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.seen = []
+
+    def __call__(self, request):
+        if request.url.path in ("/api/version", "/props"):
+            return httpx.Response(404)
+        self.seen.append(json.loads(request.content))
+        a = self.answers.pop(0)
+        return a() if callable(a) else a
+
+
+def call(i, name, inp):
+    return {"role": "assistant", "content": [{"type": "tool_use", "id": f"c{i}", "name": name, "input": inp}]}
+
+
+def result(i):
+    return {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"c{i}", "content": "ok"}]}
+
+
+def edited(path="shop/discount.py"):
+    return [{"role": "user", "content": [{"type": "text", "text": "fix the discount bug"}]},
+            call(1, "Read", {"file_path": path}), result(1),
+            call(2, "Edit", {"file_path": path, "old_string": "a", "new_string": "b"}), result(2)]
+
+
+def cc_req(messages):
+    return {"model": "qwen", "stream": True, "max_tokens": 1000, "tools": copy.deepcopy(CC_TOOLS),
+            "system": [{"type": "text", "text": "You are an agent."}], "messages": messages}
+
+
+def proxy(up, **kw):
+    return TestClient(build_app(Settings(upstream="http://up", **kw), transport=httpx.MockTransport(up)))
+
+
+def test_verify_reads_anthropic_history():
+    assert verify.should_arm(cc_req(edited()))
+    assert not verify.should_arm(cc_req(edited() + [call(3, "Bash", {"command": "pytest"}), result(3)]))
+    assert not verify.should_arm(cc_req(edited("NOTES.md")))           # not code
+    no_shell = cc_req(edited())
+    no_shell["tools"] = [t for t in CC_TOOLS if t["name"] != "Bash"]
+    assert not verify.should_arm(no_shell)
+
+
+def test_done_without_running_is_held_and_nudged_once():
+    up = Upstream(sse_answer("Done, fixed."), sse_answer("Ran it, all good."))
+    r = proxy(up).post("/v1/messages", json=cc_req(edited()))
+    assert r.status_code == 200 and "Ran it, all good." in r.text and "Done, fixed." not in r.text
+    second = up.seen[1]["messages"]
+    assert second[-2] == {"role": "assistant", "content": "Done, fixed."}
+    assert second[-1] == {"role": "user", "content": verify.NUDGE}
+    assert up.seen[1]["messages"][:-2] == up.seen[0]["messages"]
+
+
+def test_tool_calls_and_verified_work_pass_straight_through():
+    up = Upstream(sse_answer(tool="Bash"))
+    r = proxy(up).post("/v1/messages", json=cc_req(edited()))
+    assert r.status_code == 200 and '"tool_use"' in r.text and len(up.seen) == 1
+    up = Upstream(sse_answer("Done."))
+    proxy(up).post("/v1/messages", json=cc_req(edited() + [call(3, "Bash", {"command": "pytest"}), result(3)]))
+    assert len(up.seen) == 1
+
+
+def test_switched_off():
+    up = Upstream(sse_answer("Done, fixed."))
+    r = proxy(up, verify=False).post("/v1/messages", json=cc_req(edited()))
+    assert "Done, fixed." in r.text and len(up.seen) == 1
+
+
+def test_later_requests_keep_the_nudge_then_wrap_up_without_a_second_user_turn():
+    up = Upstream(sse_answer("Done, fixed."), sse_answer(tool="Bash"), *[sse_answer(tool="Bash")] * 10)
+    c = proxy(up)
+    c.post("/v1/messages", json=cc_req(edited()))
+    hist = edited()
+    n = len(hist)
+    # The harness goes on from the second answer; the nudge is put back at the same spot.
+    for i in range(10, 10 + verify.BUDGET):
+        hist = hist + [call(i, "Bash", {"command": "pytest"}), result(i)]
+        c.post("/v1/messages", json=cc_req(hist))
+        sent = up.seen[-1]
+        assert sent["messages"][n:n + 2] == [{"role": "assistant", "content": "Done, fixed."},
+                                             {"role": "user", "content": verify.NUDGE}]
+    assert sent["tool_choice"] == {"type": "none"}
+    last = sent["messages"][-1]
+    assert last["role"] == "user" and last["content"][0]["type"] == "tool_result"
+    assert last["content"][-1] == {"type": "text", "text": verify.WRAPUP}
+    assert "tool_choice" not in up.seen[-2]
+
+
+def test_no_wrap_up_once_the_user_gives_a_new_task():
+    up = Upstream(sse_answer("Done, fixed."), *[sse_answer(tool="Bash")] * 10)
+    c = proxy(up)
+    c.post("/v1/messages", json=cc_req(edited()))
+    hist = edited() + [{"role": "assistant", "content": [{"type": "text", "text": "Ran it."}]},
+                       {"role": "user", "content": [{"type": "text", "text": "now add a --verbose flag"}]}]
+    for i in range(10, 10 + verify.BUDGET + 1):
+        hist = hist + [call(i, "Bash", {"command": "ls"}), result(i)]
+        c.post("/v1/messages", json=cc_req(hist))
+    assert all("tool_choice" not in s for s in up.seen)
+
+
+def test_failed_nudge_hands_back_the_first_answer_and_is_not_remembered():
+    up = Upstream(sse_answer("Done, fixed."), httpx.Response(500, json={"error": "boom"}),
+                  sse_answer("Done, fixed."), sse_answer("checked"))
+    c = proxy(up)
+    r = c.post("/v1/messages", json=cc_req(edited()))
+    assert r.status_code == 200 and "Done, fixed." in r.text
+    r = c.post("/v1/messages", json=cc_req(edited()))       # retried: armed again, nudged this time
+    assert "checked" in r.text and len(up.seen) == 4
+
+
+def test_held_answer_counts_in_doctor(tmp_path):
+    from localagent import doctor
+    up = Upstream(sse_answer("Done, fixed."), sse_answer("Ran it."))
+    p = tmp_path / "t.jsonl"
+    c = TestClient(build_app(Settings(upstream="http://up", trace_path=str(p)), transport=httpx.MockTransport(up)))
+    c.post("/v1/messages", json=cc_req(edited()))
+    reqs = doctor.load(str(p))
+    assert len(reqs) == 1 and reqs[0].unverified_final and "verify" in reqs[0].fixes
+
+
+def marked(messages):
+    """Like Claude Code: a cache mark on the last block of the newest message only."""
+    out = copy.deepcopy(messages)
+    last = out[-1]["content"]
+    last[-1] = dict(last[-1], cache_control={"type": "ephemeral"})
+    return out
+
+
+def test_moving_cache_marks_do_not_lose_the_session():
+    # held answer + nudged answer, then one answer per later request
+    up = Upstream(sse_answer("Done, fixed."), sse_answer(tool="Bash"), sse_answer(tool="Bash"),
+                  sse_answer(tool="Bash"), sse_answer("Looks fine."))
+    c = proxy(up)
+    hist = edited()
+    c.post("/v1/messages", json=cc_req(marked(hist)))
+    n = len(hist)
+    hist = hist + [call(10, "Bash", {"command": "pytest"}), result(10)]
+    c.post("/v1/messages", json=cc_req(marked(hist)))
+    assert up.seen[-1]["messages"][n:n + 2] == [{"role": "assistant", "content": "Done, fixed."},
+                                                {"role": "user", "content": verify.NUDGE}]
+    # an answer without a run later in the same session is not nudged a second time
+    hist = hist + [call(11, "Edit", {"file_path": "shop/discount.py"}), result(11)]
+    c.post("/v1/messages", json=cc_req(marked(hist)))
+    r = c.post("/v1/messages", json=cc_req(marked(hist)))
+    assert "Looks fine." in r.text and len(up.seen) == 5
+    assert up.seen[-1]["messages"][n:n + 2][1] == {"role": "user", "content": verify.NUDGE}
+
+
+def test_wrap_up_tool_choice_in_the_form_each_server_honours():
+    from localagent import upstream
+    for server, want in ((upstream.LLAMACPP, "none"), (upstream.OLLAMA, {"type": "none"}),
+                         (upstream.OTHER, {"type": "none"})):
+        st = verify.Sessions()
+        hist = edited()
+        st.mark(cc_req(hist), "Done.")
+        for i in range(verify.BUDGET):
+            hist = hist + [call(10 + i, "Bash", {"command": "ls"}), result(10 + i)]
+        req = cc_req(hist)
+        assert st.restore(req) and st.wrap_up(req, server, anthropic=True)
+        assert req["tool_choice"] == want

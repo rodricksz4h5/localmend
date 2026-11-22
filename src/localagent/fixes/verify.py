@@ -11,6 +11,10 @@ Kept light on purpose (measured on OpenCode 2.3: a vague "verify your work"
 turned 3-step tasks into 7-18 steps of test writing). So: the nudge asks for
 one quick check, it fires at most once per session, and a few turns after it
 the model is asked to wrap up, with tools removed so it must answer in text.
+
+Reads both request shapes: OpenAI chat completions (assistant `tool_calls`, tool
+results as role "tool") and Anthropic messages (assistant `tool_use` blocks, tool
+results as `tool_result` blocks in a user message).
 """
 from __future__ import annotations
 
@@ -18,7 +22,7 @@ import hashlib
 import json
 import re
 
-from ..upstream import thinking_off
+from ..upstream import LLAMACPP, thinking_off
 
 EDIT_RE = re.compile(r"(^|_)(edit|write|patch|multiedit|apply_patch|str_replace|create_file|replace|insert)($|_)", re.I)
 RUN_RE = re.compile(r"(^|_)(bash|shell|terminal|exec|execute|run|run_command|command|powershell)($|_)", re.I)
@@ -67,13 +71,30 @@ def edits_code(function: dict) -> bool:
     return bool(CODE_FILE.search(args))
 
 
+def calls(m: dict) -> list[dict]:
+    """The tool calls of an assistant message as {"name", "arguments"}, either shape."""
+    out = [c.get("function") or {} for c in m.get("tool_calls") or []]
+    c = m.get("content")
+    if isinstance(c, list):
+        out += [{"name": b.get("name", ""), "arguments": b.get("input") or {}}
+                for b in c if isinstance(b, dict) and b.get("type") == "tool_use"]
+    return out
+
+
+def is_new_task(m: dict) -> bool:
+    """A user message typed by the user, not one that only carries tool results."""
+    if m.get("role") != "user":
+        return False
+    c = m.get("content")
+    return not (isinstance(c, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c))
+
+
 def unverified_edit(messages: list[dict]) -> bool:
     state = None
     for m in messages:
         if m.get("role") != "assistant":
             continue
-        for c in m.get("tool_calls") or []:
-            function = c.get("function") or {}
+        for function in calls(m):
             name = function.get("name", "")
             if is_edit(name) and edits_code(function):
                 state = "edited"
@@ -83,7 +104,7 @@ def unverified_edit(messages: list[dict]) -> bool:
 
 
 def has_run_tool(tools: list[dict] | None) -> bool:
-    return any(is_run((t.get("function") or {}).get("name", "")) for t in tools or [])
+    return any(is_run((t.get("function") or {}).get("name") or t.get("name") or "") for t in tools or [])
 
 
 def should_arm(req: dict) -> bool:
@@ -118,7 +139,17 @@ def _assistant_turns(messages: list[dict]) -> int:
 
 def _last_step_edits(messages: list[dict]) -> bool:
     last = next((m for m in reversed(messages) if m.get("role") == "assistant"), None)
-    return bool(last) and any(is_edit((c.get("function") or {}).get("name", "")) for c in last.get("tool_calls") or [])
+    return bool(last) and any(is_edit(f.get("name", "")) for f in calls(last))
+
+
+def _no_cache_marks(o):
+    """Claude Code moves its `cache_control` marks to the newest messages each turn;
+    they say nothing about the conversation itself, so they don't count when matching."""
+    if isinstance(o, dict):
+        return {k: _no_cache_marks(v) for k, v in o.items() if k != "cache_control"}
+    if isinstance(o, list):
+        return [_no_cache_marks(v) for v in o]
+    return o
 
 
 class Sessions:
@@ -149,7 +180,7 @@ class Sessions:
 
     @staticmethod
     def _sig(messages: list[dict]) -> str:
-        return hashlib.sha1(json.dumps(messages, sort_keys=True, default=str).encode()).hexdigest()
+        return hashlib.sha1(json.dumps(_no_cache_marks(messages), sort_keys=True, default=str).encode()).hexdigest()
 
     def _get(self, req: dict) -> dict | None:
         msgs = req.get("messages") or []
@@ -183,7 +214,7 @@ class Sessions:
         req["messages"] = msgs[:e["idx"]] + e["inject"] + msgs[e["idx"]:]
         return True
 
-    def wrap_up(self, req: dict, server: str = "other") -> bool:
+    def wrap_up(self, req: dict, server: str = "other", anthropic: bool = False) -> bool:
         """Mutates req to ask for a final answer once the budget is spent.
 
         Tools stay in the request (removing them changes the prompt and throws
@@ -194,7 +225,7 @@ class Sessions:
         # The user has typed something since the nudge: a new task in the same chat
         # (e.g. "now add a --verbose flag"). The budget was for the old one.
         after = (req.get("messages") or [])[e["idx"] + len(e["inject"]):]
-        if any(m.get("role") == "user" for m in after):
+        if any(is_new_task(m) for m in after):
             return False
         harness_turns = _assistant_turns(req.get("messages") or []) - sum(m["role"] == "assistant" for m in e["inject"])
         used = harness_turns - e["turns"]
@@ -204,9 +235,25 @@ class Sessions:
         # stop now leaves a half-applied fix (seen on OpenCode 2.3 + Ollama, t07).
         if used < MAX_BUDGET and _last_step_edits(req.get("messages") or []):
             return False
+        msgs = list(req.get("messages") or [])
+        if anthropic:
+            # llama-server's /v1/messages honours only the string "none" (it ignores the
+            # Anthropic form); Ollama accepts only the Anthropic form (400 on the string).
+            req["tool_choice"] = "none" if server == LLAMACPP else {"type": "none"}
+            # Anthropic turns alternate: the note joins the last user message (its tool results).
+            last = msgs[-1] if msgs else None
+            if last is not None and last.get("role") == "user":
+                last = dict(last)
+                c = last.get("content")
+                head = c if isinstance(c, list) else ([{"type": "text", "text": c}] if c else [])
+                last["content"] = head + [{"type": "text", "text": WRAPUP}]
+                req["messages"] = msgs[:-1] + [last]
+            else:
+                req["messages"] = msgs + [{"role": "user", "content": WRAPUP}]
+            return True
         req["tool_choice"] = "none"
         # A short summary needs no long reasoning; on Qwen-style templates this only
         # changes the end of the prompt, so the cache still matches.
         thinking_off(req, server)
-        req["messages"] = list(req.get("messages") or []) + [{"role": "user", "content": WRAPUP}]
+        req["messages"] = msgs + [{"role": "user", "content": WRAPUP}]
         return True

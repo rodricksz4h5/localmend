@@ -264,9 +264,9 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         return StreamingResponse(gen2(), status_code=r.status_code, media_type=media)
 
     async def messages(request: Request) -> Response:
-        """Anthropic Messages API (Claude Code). The prefix fix (billing line, memory folder,
-        learned changing parts) and the
-        system-message guard apply here so far; everything else is passed through."""
+        """Anthropic Messages API (Claude Code): prefix fix (billing line, memory folder,
+        learned changing parts), system-message guard and verify guard. Side-call and
+        thinking fixes are for OpenAI-style apps only."""
         t0 = time.time()
         raw = await request.body()
         try:
@@ -280,40 +280,91 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         if settings.prefix and anthropic.stabilize(req, stabilizer):
             fixes.append("prefix")
         presend_merge(req, fixes)
+        kind_now = await server_type() if settings.verify else upstream.OTHER
+        nudged_before = settings.verify and sessions.nudged_before(req)
+        armed = settings.verify and not nudged_before and verify.should_arm(req)
+        if nudged_before and sessions.restore(req):
+            fixes.append("verify:keep")
+            if sessions.wrap_up(req, kind_now, anthropic=True):
+                fixes.append("verify:wrapup")
+        headers = _fwd_headers(request.headers)
+        path = request.url.path
         stats["chats"] += 1
         num = stats["chats"]
-        try:
-            r = await send_upstream(req, request.url.path, _fwd_headers(request.headers), request.query_params,
-                                    True, fixes)
-        except httpx.TransportError as e:
-            return unreachable(e)
-        buf: list[bytes] = []
         first_out: list[float] = []      # when the first answer token arrived ~ end of prompt reading
 
-        async def gen():
-            try:
-                async for chunk in chunks(r):
-                    if not first_out and b"content_block_delta" in chunk:
-                        first_out.append(time.time() - t0)
-                    buf.append(chunk)
-                    yield chunk
-            finally:
-                await r.aclose()
-                body = b"".join(buf)
-                u = anthropic.usage(body)
-                if settings.log:
-                    read = f"prompt read {u.get('input_tokens', 0):,}, reused {u.get('cache_read_input_tokens', 0):,}  "                         if u else ""
-                    print(f"localagent: #{num}  {time.time() - t0:6.1f}s  {read}fixes: {', '.join(fixes) or '-'}",
-                          file=sys.stderr, flush=True)
-                if trace.enabled:
-                    trace.write({"t": t0, "path": request.url.path, "fixes": fixes, "armed": False,
-                                 "total_s": round(time.time() - t0, 2),
-                                 "prefill_s": round(first_out[0], 2) if first_out else None,
-                                 "status": r.status_code, "request": original,
-                                 "response": body.decode("utf-8", "replace")})
+        def record(status: int, body: bytes, extra: dict | None = None) -> None:
+            u = anthropic.usage(body)
+            if settings.log:
+                read = (f"prompt read {u.get('input_tokens', 0):,}, reused {u.get('cache_read_input_tokens', 0):,}  "
+                        if u else "")
+                print(f"localagent: #{num}  {time.time() - t0:6.1f}s  {read}fixes: {', '.join(fixes) or '-'}",
+                      file=sys.stderr, flush=True)
+            if trace.enabled:
+                trace.write({"t": t0, "path": path, "fixes": fixes, "armed": armed, "server": kind_now,
+                             "total_s": round(time.time() - t0, 2),
+                             "prefill_s": round(first_out[0], 2) if first_out else None,
+                             "status": status, "request": original,
+                             "response": body.decode("utf-8", "replace"), **(extra or {})})
 
-        return StreamingResponse(gen(), status_code=r.status_code, headers=_resp_headers(r.headers),
-                                 media_type=r.headers.get("content-type"))
+        def stream_back(r: httpx.Response, extra: dict | None = None) -> StreamingResponse:
+            buf: list[bytes] = []
+
+            async def gen():
+                try:
+                    async for chunk in chunks(r):
+                        # (after a held answer the time to first token includes that answer: not recorded)
+                        if not first_out and extra is None and b"content_block_delta" in chunk:
+                            first_out.append(time.time() - t0)
+                        buf.append(chunk)
+                        yield chunk
+                finally:
+                    await r.aclose()
+                    record(r.status_code, b"".join(buf), extra)
+
+            return StreamingResponse(gen(), status_code=r.status_code, headers=_resp_headers(r.headers),
+                                     media_type=r.headers.get("content-type"))
+
+        if not armed:
+            try:
+                r = await send_upstream(req, path, headers, request.query_params, True, fixes)
+            except httpx.TransportError as e:
+                return unreachable(e)
+            return stream_back(r)
+
+        # Armed: read the whole answer before deciding whether to pass it on (see chat()).
+        task = asyncio.ensure_future(send_upstream(req, path, headers, request.query_params, False, fixes))
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=0.5)
+            if done:
+                break
+            if await request.is_disconnected():
+                task.cancel()
+                return Response(status_code=499)
+        try:
+            first = task.result()
+        except httpx.TransportError as e:
+            return unreachable(e)
+
+        def hand_back() -> Response:
+            record(first.status_code, first.content)
+            return Response(first.content, status_code=first.status_code, headers=_resp_headers(first.headers),
+                            media_type=first.headers.get("content-type"))
+
+        text, called, stop = anthropic.text_of(first.content)
+        if first.status_code != 200 or called or stop != "end_turn" or not text.strip():
+            return hand_back()
+        try:
+            r = await client.send(client.build_request("POST", path, json=verify.nudged(req, text), headers=headers,
+                                                       params=request.query_params), stream=True)
+        except httpx.TransportError:
+            return hand_back()        # the model never saw the nudge: don't remember one
+        if r.status_code != 200:
+            await r.aclose()
+            return hand_back()
+        fixes.append("verify")
+        sessions.mark(req, text)
+        return stream_back(r, {"held_answer": text})
 
     routes = [
         Route("/v1/messages", messages, methods=["POST"]),
