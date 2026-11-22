@@ -1,6 +1,7 @@
 """The proxy: OpenAI-compatible endpoint in front of any OpenAI-compatible local server."""
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import sys
@@ -34,6 +35,7 @@ class Settings:
     think_flag: bool = True
     trace_path: str | None = None
     timeout: float = 3600.0
+    log: bool = False          # one line per request on stderr (the CLI turns it on)
 
 
 def _fwd_headers(h) -> dict:
@@ -134,9 +136,25 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                 if cpu:
                     warn("gpu", checks.IGPU_MESSAGE)
         stats["chats"] += 1
+        num = stats["chats"]
+
+        def log_line(s) -> None:
+            t = s.timings or {}
+            parts = [f"#{num}", f"{time.time() - t0:6.1f}s"]
+            if t.get("prompt_n") is not None:
+                parts.append(f"prompt read {t['prompt_n']:,}" +
+                             (f", reused {t['cache_n']:,}" if t.get("cache_n") is not None else ""))
+            elif (s.usage or {}).get("prompt_tokens") is not None:
+                parts.append(f"prompt {s.usage['prompt_tokens']:,}")
+            if s.reasoning:
+                parts.append(f"thinking {len(s.reasoning):,} chars")
+            parts.append("fixes: " + (", ".join(fixes) or "-"))
+            print("localagent: " + "  ".join(parts), file=sys.stderr, flush=True)
 
         def record(resp_bytes: bytes, extra: dict | None = None):
             s = summarize(resp_bytes)
+            if settings.log:
+                log_line(s)
             cut = checks.truncation(sent, s)
             if cut and "context" not in warned:
                 warn("context", checks.truncation_message(*cut, kind_now))
@@ -165,8 +183,19 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             return StreamingResponse(gen(), status_code=r.status_code, media_type=r.headers.get("content-type"))
 
         # Armed: we must see the whole answer before deciding whether to pass it on.
+        # Nothing is streamed meanwhile, so watch the app: if it gives up (the user
+        # pressed Esc), stop the model too instead of letting it run on and block the
+        # next request on a single-slot server.
+        task = asyncio.ensure_future(client.post(path, json=req, headers=headers, params=request.query_params))
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=0.5)
+            if done:
+                break
+            if await request.is_disconnected():
+                task.cancel()
+                return Response(status_code=499)
         try:
-            first = await client.post(path, json=req, headers=headers, params=request.query_params)
+            first = task.result()
         except httpx.TransportError as e:
             return unreachable(e)
         s = summarize(first.content)

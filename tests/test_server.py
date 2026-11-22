@@ -431,3 +431,11 @@ def test_odd_max_tokens_on_a_title_does_not_crash():
         {"role": "system", "content": "You are a title generator. Output only a title."},
         {"role": "user", "content": "x"}]})
     assert r.status_code == 200 and fake.seen[-1][1]["max_tokens"] == 64
+
+
+def test_one_line_per_request_when_logging(capsys):
+    fake = FakeUpstream(sse({"content": "x"}))
+    app = build_app(Settings(upstream="http://up", log=True), transport=httpx.MockTransport(fake))
+    chat(TestClient(app), [{"role": "user", "content": "hi"}])
+    err = capsys.readouterr().err
+    assert "#1" in err and "fixes: -" in err

@@ -32,7 +32,7 @@ def serve(a) -> None:
     from .upstream import base_url
     s = Settings(upstream=base_url(a.upstream), prefix=not a.no_prefix, learn=not a.no_learn,
                  verify=not a.no_verify, sidecalls=not a.no_sidecalls, think_flag=not a.no_think_flag,
-                 trace_path=a.trace)
+                 trace_path=a.trace, log=not a.quiet)
     on = [n for n, v in (("prefix", s.prefix), ("verify", s.verify), ("sidecalls", s.sidecalls),
                                     ("think-flag", s.think_flag)) if v]
     print(f"localagent: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}"
@@ -81,6 +81,7 @@ def main(argv=None) -> None:
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--port", type=int, default=4747)
     sp.add_argument("--trace", help="write a JSONL trace of every exchange to this file")
+    sp.add_argument("--quiet", action="store_true", help="don't print a line per request")
     sp.add_argument("--observe", action="store_true",
                     help="all fixes off, just record a trace (default localagent-trace.jsonl) for `localagent doctor`")
     sp.add_argument("--no-prefix", action="store_true", help="disable the prefix stabilizer")

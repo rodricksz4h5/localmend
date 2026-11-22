@@ -159,6 +159,9 @@ uvx --from git+https://github.com/<owner>/localagent localagent serve --upstream
 # 3. point your agent's OpenAI-compatible provider at http://127.0.0.1:4747/v1
 ```
 
+Each request prints one line: time, prompt tokens read vs reused, thinking length, and
+which fixes fired (`--quiet` turns this off).
+
 ### Diagnose your own setup
 
 ```bash
