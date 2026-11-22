@@ -158,6 +158,10 @@ Anthropic's Messages API, which llama.cpp and Ollama now serve directly, so loca
   session, so each new session re-read all ~13k tokens. localagent drops that line (Claude
   Code's own switch for it is `CLAUDE_CODE_ATTRIBUTION_HEADER=0`). Within a session, Claude Code
   already keeps its prompt stable.
+- **On Ollama, localagent doesn't help Claude Code with this model.** Ollama accepts the late
+  system message, so Claude Code works without us, and Ollama can't reuse part of a prompt for
+  hybrid models like Qwen3.5, so a new session re-reads everything either way (~210 s in both
+  runs). The prefix fix should still help on non-hybrid models (it did for Gemma 4 with OpenCode).
 
 ```bash
 ANTHROPIC_BASE_URL=http://127.0.0.1:4747 ANTHROPIC_AUTH_TOKEN=local ANTHROPIC_MODEL=qwen ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen claude

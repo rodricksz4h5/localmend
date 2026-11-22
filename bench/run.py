@@ -6,7 +6,8 @@ and a hidden pytest file (never visible to the agent) grades the result.
     python bench/run.py --label base --base-url http://127.0.0.1:8080/v1 --model qwen
     python bench/run.py --label fixed --base-url http://127.0.0.1:4747/v1 --model qwen
 
-Harnesses: OpenCode (`opencode run`) and Hermes (`hermes chat -q`). Each run
+Harnesses: OpenCode (`opencode run`), Hermes (`hermes chat -q`) and Claude Code
+(`claude -p`, Anthropic Messages API; --base-url is the server root). Each run
 gets its own config and data dirs, so your own setup is never touched.
 Hermes needs a server context of at least 64K (its own minimum).
 """
@@ -18,6 +19,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -80,12 +82,38 @@ def hermes_env(home: Path, base_url: str, model: str, ctx: int) -> dict:
     return env
 
 
+CLAUDE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(python:*)", "Bash(python -m pytest:*)",
+                "Bash(pytest:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(find:*)"]
+
+
+def claude_env(home: Path, base_url: str, model: str) -> dict:
+    """Claude Code with its own config dir, talking only to base_url (no Anthropic account,
+    no telemetry). Shell access is limited to python/pytest and read-only commands."""
+    cfg = home / "claude_config"
+    cfg.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    root = base_url.rstrip("/")
+    env.update({
+        "CLAUDE_CONFIG_DIR": str(cfg),
+        "ANTHROPIC_BASE_URL": root[:-3] if root.endswith("/v1") else root,
+        "ANTHROPIC_AUTH_TOKEN": "local", "ANTHROPIC_API_KEY": "",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1",
+        "DISABLE_AUTOUPDATER": "1", "DISABLE_ERROR_REPORTING": "1", "API_TIMEOUT_MS": "3600000",
+    })
+    for k in ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
+              "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL"):
+        env[k] = model
+    return env
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--label", required=True)
     p.add_argument("--base-url", required=True, help="OpenAI-compatible base URL, e.g. http://127.0.0.1:4747/v1")
     p.add_argument("--model", required=True)
-    p.add_argument("--harness", choices=["opencode", "hermes"], default="opencode")
+    p.add_argument("--harness", choices=["opencode", "hermes", "claude"], default="opencode")
+    p.add_argument("--claude", default="claude", help="path to the claude binary")
+    p.add_argument("--env", action="append", default=[], help="extra KEY=VALUE for the agent's environment")
     p.add_argument("--opencode", default="opencode", help="path to the opencode binary")
     p.add_argument("--hermes", default="hermes", help="hermes command, e.g. 'python -m hermes_cli.main'")
     p.add_argument("--ctx", type=int, default=20480)
@@ -99,8 +127,11 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     if a.harness == "opencode":
         env = opencode_env(out / "_opencode_home", a.base_url, a.model, a.ctx)
+    elif a.harness == "claude":
+        env = claude_env(out / "_claude_home", a.base_url, a.model)
     else:
         env = hermes_env(out / "_hermes_home", a.base_url, a.model, a.ctx)
+    env.update(kv.split("=", 1) for kv in a.env)
     oc_major = 1
     if a.harness == "opencode":
         v = subprocess.run([a.opencode, "--version"], env=env, capture_output=True, text=True).stdout
@@ -127,6 +158,9 @@ def main() -> None:
             elif a.harness == "opencode":
                 cmd = [a.opencode, "run", "--auto", "--format", "json", "-m", f"local/{a.model}",
                        "--dir", str(ws), prompt]
+            elif a.harness == "claude":
+                cmd = [a.claude, "-p", prompt, "--output-format", "stream-json", "--verbose", "--max-turns", "40",
+                       "--permission-mode", "acceptEdits", "--allowedTools", *CLAUDE_TOOLS]
             else:
                 cmd = [*shlex.split(a.hermes, posix=os.name != "nt"), "chat", "-q", prompt, "--yolo", "--format", "stream-json"]
             # Some harnesses (OpenCode 2.x) take the project dir from $PWD, not the process cwd.
@@ -138,7 +172,8 @@ def main() -> None:
         secs = round(time.time() - t0)
         (out / f"{task.name}.events.jsonl").write_text(events or "", encoding="utf-8")
         shutil.copy(task / "check_test.py", ws / "test_check.py")
-        g = subprocess.run(["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_check.py"],
+        # Grade with the Python running this script (it has pytest), whatever "python" means on PATH.
+        g = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_check.py"],
                            cwd=ws, capture_output=True, text=True)
         res = {"task": task.name, "pass": g.returncode == 0, "rc": rc, "secs": secs,
                "diff": git(ws, "diff", "--stat").strip()}
