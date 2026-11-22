@@ -133,6 +133,24 @@ class PrefixStabilizer:
             print(f"localagent: prefix learned a changing part of the system prompt; it is moved to the "
                   f"first user message from now on: {shown!r}", file=sys.stderr, flush=True)
 
+    def stabilize(self, req: dict, system: str, part: int = 0) -> tuple[str, list[str]]:
+        """The system text with its volatile regions cut out, and the cut-out chunks.
+        `part` tells apart several system texts of one request (Anthropic system blocks);
+        each is learned on its own."""
+        with self._lock:
+            k = self._keys.setdefault(self._key(req) + f":{part}", _Key())
+            new_sys, moved = self._extract_known(system)
+            # Learn only for agents (requests with tools). In a tool-less chat app the
+            # part of the system prompt that changes is often a real instruction (a
+            # persona, a rule section picked per message) that must stay a system prompt.
+            if self.learn and req.get("tools"):
+                # learn on the prompt as it looks after known patterns are removed
+                self._maybe_learn(k, new_sys)
+                k.last = new_sys
+                new_sys, more = self._extract_learned(new_sys, k.regions)
+                moved += more
+        return new_sys, moved
+
     def apply(self, req: dict) -> list[str]:
         """Mutate `req` in place. Returns the moved text chunks (empty if nothing moved)."""
         msgs = req.get("messages") or []
@@ -144,18 +162,7 @@ class PrefixStabilizer:
         first_user = next((m for m in msgs[1:] if m.get("role") == "user"), None)
         if first_user is None:
             return []
-        with self._lock:
-            k = self._keys.setdefault(self._key(req), _Key())
-            new_sys, moved = self._extract_known(system)
-            # Learn only for agents (requests with tools). In a tool-less chat app the
-            # part of the system prompt that changes is often a real instruction (a
-            # persona, a rule section picked per message) that must stay a system prompt.
-            if self.learn and req.get("tools"):
-                # learn on the prompt as it looks after known patterns are removed
-                self._maybe_learn(k, new_sys)
-                k.last = new_sys
-                new_sys, more = self._extract_learned(new_sys, k.regions)
-                moved += more
+        new_sys, moved = self.stabilize(req, system)
         if not moved:
             return []
         msgs[0]["content"] = new_sys

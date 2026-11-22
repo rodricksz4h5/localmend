@@ -264,7 +264,8 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         return StreamingResponse(gen2(), status_code=r.status_code, media_type=media)
 
     async def messages(request: Request) -> Response:
-        """Anthropic Messages API (Claude Code). The prefix fix (billing header) and the
+        """Anthropic Messages API (Claude Code). The prefix fix (billing line, memory folder,
+        learned changing parts) and the
         system-message guard apply here so far; everything else is passed through."""
         t0 = time.time()
         raw = await request.body()
@@ -276,7 +277,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             return await passthrough(request)
         original = copy.deepcopy(req) if trace.enabled else None
         fixes: list[str] = []
-        if settings.prefix and anthropic.drop_billing_header(req):
+        if settings.prefix and anthropic.stabilize(req, stabilizer):
             fixes.append("prefix")
         presend_merge(req, fixes)
         stats["chats"] += 1
