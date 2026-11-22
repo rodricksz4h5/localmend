@@ -64,3 +64,26 @@ def test_cli_observe_turns_all_fixes_off(monkeypatch):
     cli.main(["serve", "--observe", "--trace", "x.jsonl"])
     s = seen["s"]
     assert not (s.prefix or s.verify or s.sidecalls) and s.trace_path == "x.jsonl"
+
+
+def test_claude_code_trace(tmp_path):
+    import json as _j
+
+    from localagent.doctor import diagnose, load
+
+    def rec(ver, first, status=200, fixes=()):
+        q = {"model": "q", "system": [{"type": "text", "text": f"x-anthropic-billing-header: cc_version=2.1.330.{ver};"},
+                                      {"type": "text", "text": "You are an agent." * 50}],
+             "tools": [{"name": "Bash"}, {"name": "Edit"}],
+             "messages": [{"role": "user", "content": [{"type": "text", "text": first}]},
+                          {"role": "system", "content": [{"type": "text", "text": "# Environment"}]}]}
+        resp = 'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":13000,"cache_read_input_tokens":0}}}\n\n' \
+               'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}\n\n'
+        return {"path": "/v1/messages", "total_s": 200, "prefill_s": 190, "status": status, "fixes": list(fixes),
+                "request": q, "response": resp}
+
+    p = tmp_path / "t.jsonl"
+    p.write_text("\n".join(_j.dumps(r) for r in (rec("b54", "task one", fixes=["sysmerge"]), rec("f62", "task two", fixes=["sysmerge"]))))
+    out = "\n".join(diagnose(load(str(p))))
+    assert "2 sessions" in out and "PROBLEM chat template" in out and "PROBLEM cache" in out
+    assert "CLAUDE_CODE_ATTRIBUTION_HEADER" in out and "Re-reading prompts" in out

@@ -2,12 +2,12 @@
 
 **Make coding agents work on your own hardware: diagnose, fix, measure.**
 
-A local proxy between your coding agent (OpenCode, Hermes, …) and your local model
+A local proxy between your coding agent (Claude Code, OpenCode, Hermes, …) and your local model
 server (llama.cpp, Ollama, vLLM). It finds and fixes the ways agent harnesses waste a
 small model's time on a laptop, without changing the agent or the model.
 
 ```
-OpenCode / Hermes / …  ──►  localagent :4747  ──►  llama.cpp / Ollama :8080
+Claude Code / OpenCode / Hermes / …  ──►  localagent :4747  ──►  llama.cpp / Ollama :8080
 ```
 
 ## Why
@@ -34,8 +34,11 @@ laptop and three things go wrong. None of them are the model being too dumb:
 | **verify** fix | If the model edited files, ran nothing since, and is about to give its final answer, the answer is held and the model is asked once to run one quick check. A few turns later it is asked to wrap up. The agent never sees any of this, and the server's prompt cache stays valid throughout. | failures 3 → 0 on OpenCode 2.3 |
 | **sidecalls** fix | Recognised side requests (title generation, memory extraction) get thinking off; titles also get a short output cap. Agent turns are never touched. | title: 100–800 s → ~10 s |
 | **think-flag** fix | If the app asks for no thinking with `think: false`, which Ollama's OpenAI-style endpoint silently ignores, the server's own switch is sent instead. Only acts on an explicit `false`. | Odysseus chat: 2.7x less waiting |
+| **sysmerge** fix | Many chat templates (Qwen3.x and others) accept one system message, first, and fail the request otherwise ("System message must be at the beginning"). Claude Code, Codex and others send more later on. When the server rejects a request for this, the later system messages are moved into the conversation at the same spot and the request is retried; from then on this is done up front for that model. | Claude Code + Qwen3.5: every request fails → works |
 
-Every fix is on by default and can be switched off (`--no-prefix`, `--no-verify`, `--no-sidecalls`, `--no-think-flag`).
+Every fix is on by default and can be switched off (`--no-prefix`, `--no-verify`, `--no-sidecalls`, `--no-think-flag`,
+`--no-sysmerge`). `--observe` turns them all off except sysmerge, which only acts on requests the server
+would otherwise refuse.
 
 ## Results
 
@@ -137,6 +140,29 @@ Verify never fired on Hermes. That is the point of `doctor`: measure first, fix 
 - Some replies in both runs were Odysseus asking for approval to run a tool, which the
   test script doesn't answer. Both runs send the same messages.
 
+**Claude Code** (2.1.330, Qwen3.5-4B on llama.cpp, 40k context, 2 small tasks). Claude Code talks
+Anthropic's Messages API, which llama.cpp and Ollama now serve directly, so localagent handles
+`/v1/messages` too (sysmerge and the prefix fix so far; verify and sidecalls are OpenAI-only for now).
+
+| | works? | first request of a new session |
+|---|---|---|
+| Claude Code → llama.cpp | **no**: every request fails with HTTP 500 | — |
+| Claude Code → localagent → llama.cpp | yes, both tasks done | **211 s → 64 s** |
+
+- Claude Code sends its environment block (cwd, OS) as a system message after your first
+  message. Qwen3.5's template refuses that, so nothing works. This is reported for many apps
+  and servers ([llama.cpp #27107](https://github.com/ggml-org/llama.cpp/issues/27107),
+  [#27367](https://github.com/ggml-org/llama.cpp/issues/27367), Kilo Code, Cherry Studio, vLLM…);
+  the usual workaround is a hand-patched template file.
+- Its system prompt starts with a billing line for Anthropic's servers whose value changes every
+  session, so each new session re-read all ~13k tokens. localagent drops that line (Claude
+  Code's own switch for it is `CLAUDE_CODE_ATTRIBUTION_HEADER=0`). Within a session, Claude Code
+  already keeps its prompt stable.
+
+```bash
+ANTHROPIC_BASE_URL=http://127.0.0.1:4747 ANTHROPIC_AUTH_TOKEN=local ANTHROPIC_MODEL=qwen ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen claude
+```
+
 Ollama's defaults cost more than any of this. localagent warns about both when it sees them:
 
 - **Context 4096**: longer prompts are cut silently from the front. An agent's 10k
@@ -204,8 +230,9 @@ anything you typed). They stay on your machine; read one before sharing it.
 
 ### Known limits
 
-- Only `/v1/chat/completions` is inspected. Everything else (Ollama's native `/api/chat`,
-  the Responses API, Anthropic's `/v1/messages`, embeddings) passes through untouched.
+- `/v1/chat/completions` gets every fix; `/v1/messages` (Claude Code) gets prefix and sysmerge.
+  Everything else (Ollama's native `/api/chat`, the Responses API, embeddings) passes through
+  untouched.
 - After an edit with no check yet, verify reads each answer in full before passing it on,
   so the app sees no streaming output for those turns. Apps with a short first-byte
   timeout may give up first. `--no-verify` turns this off.
@@ -253,8 +280,9 @@ touched. `--harness hermes` runs Hermes Agent instead (needs ≥64k server conte
 ## Status
 
 Early. Works with any OpenAI-compatible chat completions server (streaming and
-non-streaming). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent; llama.cpp
-and Ollama), Gemma 4 E4B (OpenCode 2.3, Ollama) and Odysseus (Qwen3.5-4B, Ollama).
+non-streaming), and with Anthropic Messages servers for Claude Code (tested on llama.cpp only). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent; llama.cpp
+and Ollama), Gemma 4 E4B (OpenCode 2.3, Ollama), Odysseus (Qwen3.5-4B, Ollama) and Claude Code (Qwen3.5-4B,
+llama.cpp).
 More models and apps are next.
 
 ## Development

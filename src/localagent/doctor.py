@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass, field
 
 from . import checks
-from .fixes import sidecalls, verify
+from .fixes import anthropic, sidecalls, sysmerge, verify
 from .sse import summarize
 
 
@@ -33,6 +33,7 @@ class Req:
     cut: tuple | None = None
     server: str = ""
     thought_anyway: int = 0   # reasoning chars returned although the app sent think: false
+    rejected_system: bool = False  # the template refused system messages after the start
 
 
 NO_TOOLS = hashlib.sha1(b"[]").hexdigest()[:8]
@@ -52,6 +53,9 @@ def load(path: str) -> list[Req]:
         except ValueError:
             continue
         q = r.get("request")
+        if "/messages" in r.get("path", "") and isinstance(q, dict):
+            out.append(_load_anthropic(r, q))
+            continue
         if "chat/completions" not in r.get("path", "") or not isinstance(q, dict):
             continue
         s = summarize(r.get("response", ""))
@@ -73,6 +77,45 @@ def load(path: str) -> list[Req]:
             fixes=r.get("fixes") or [], cut=checks.truncation(q, s), server=r.get("server") or "",
             thought_anyway=len(s.reasoning) if q.get("think") is False else 0))
     return out
+
+
+def _as_openai(messages: list[dict]) -> list[dict]:
+    """Anthropic history in the OpenAI shape that verify reads (tool_use -> tool_calls)."""
+    out = []
+    for m in messages:
+        c = m.get("content")
+        if m.get("role") == "assistant" and isinstance(c, list):
+            calls = [{"function": {"name": b.get("name", ""), "arguments": json.dumps(b.get("input") or {})}}
+                     for b in c if isinstance(b, dict) and b.get("type") == "tool_use"]
+            out.append({"role": "assistant", "tool_calls": calls})
+        else:
+            out.append({"role": m.get("role")})
+    return out
+
+
+def _load_anthropic(r: dict, q: dict) -> Req:
+    raw = r.get("response", "")
+    u = anthropic.usage(raw)
+    text, called, stop = anthropic.text_of(raw)
+    system = q.get("system")
+    system = system if isinstance(system, str) else "".join(
+        b.get("text", "") for b in system or [] if isinstance(b, dict))
+    msgs = q.get("messages") or []
+    first_user = next((_text(m.get("content")) for m in msgs if m.get("role") == "user"), "")
+    tools = q.get("tools") or []
+    oa = {"tools": [{"function": {"name": t.get("name", "")}} for t in tools], "messages": _as_openai(msgs)}
+    final = stop == "end_turn" and not called
+    return Req(
+        total_s=float(r.get("total_s") or 0),
+        prompt_n=int(u.get("input_tokens") or 0), cache_n=int(u.get("cache_read_input_tokens") or 0),
+        prompt_s=float(r.get("prefill_s") or 0),
+        gen_n=int(u.get("output_tokens") or 0), gen_s=0.0,
+        tools_key=hashlib.sha1(json.dumps([t.get("name") for t in tools]).encode()).hexdigest()[:8],
+        system=system, first_user=first_user, side=None,
+        unverified_final=bool(tools) and final and verify.should_arm(oa),
+        fixes=r.get("fixes") or [], server=r.get("server") or "",
+        rejected_system="sysmerge" in (r.get("fixes") or []) or (
+            (r.get("status") or 200) >= 400 and bool(sysmerge.REJECTED.search(raw))))
 
 
 def first_diff(a: str, b: str) -> int:
@@ -108,6 +151,13 @@ def diagnose(reqs: list[Req]) -> list[str]:
         lines.append(checks.truncation_message(est, seen, cuts[0].server)
                      + f" ({len(cuts)} of {len(reqs)} requests were cut.)")
 
+    rejected = [r for r in reqs if r.rejected_system]
+    if rejected:
+        lines.append(f"PROBLEM chat template: the model's chat template only accepts a system message at the start, "
+                     f"and this app sends more later on ({len(rejected)} request(s)). Without a fix every such "
+                     f"request fails.")
+        lines.append(fix("sysmerge", "moves later system messages into the conversation"))
+
     # Cache breaks: same tool set, system prompt differs between consecutive agent requests.
     breaks = []
     last: dict[str, Req] = {}
@@ -122,6 +172,9 @@ def diagnose(reqs: list[Req]) -> list[str]:
         lines.append(f"PROBLEM cache: the system prompt changed {len(breaks)} time(s) between requests. "
                      f"First change at char {i:,} of {n:,} ({i / max(n, 1):.0%} in), so everything after it is "
                      f"re-read: ...{ctx!r}...")
+        if "cc_version=" in ctx or "billing-header" in ctx:
+            lines.append("  (Claude Code's billing line for Anthropic's servers; it changes every session. "
+                         "Claude Code's own switch: CLAUDE_CODE_ATTRIBUTION_HEADER=0.)")
         lines.append(fix("prefix", "moves the changing part out of the system prompt"))
     else:
         lines.append("ok cache: system prompt is identical across requests.")

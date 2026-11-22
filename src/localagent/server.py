@@ -17,7 +17,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 from . import checks, upstream
-from .fixes import sidecalls, verify
+from .fixes import anthropic, sidecalls, sysmerge, verify
 from .fixes.prefix import PrefixStabilizer
 from .sse import summarize
 from .trace import Trace
@@ -33,6 +33,7 @@ class Settings:
     verify: bool = True
     sidecalls: bool = True
     think_flag: bool = True
+    sysmerge: bool = True
     trace_path: str | None = None
     timeout: float = 3600.0
     log: bool = False          # one line per request on stderr (the CLI turns it on)
@@ -61,6 +62,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
     server_kind: list[str] = []  # detected lazily on the first chat request
     warned: set[str] = set()
     stats = {"chats": 0, "gpu_checked": False}
+    merge_models: set[str] = set()   # models whose chat template rejects later system messages
 
     def warn(key: str, msg: str) -> None:
         warned.add(key)
@@ -80,6 +82,38 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         print(msg, file=sys.stderr, flush=True)
         return Response(json.dumps({"error": {"message": msg, "type": "upstream_unreachable"}}),
                         status_code=502, media_type="application/json")
+
+    async def send_upstream(body: dict, path: str, headers: dict, params, stream: bool,
+                            fixes: list[str]) -> httpx.Response:
+        """POST to the server. If its chat template rejects system messages after the
+        start (Qwen3.x: "System message must be at the beginning"), fold them into the
+        conversation, retry once, and do so for this model from now on."""
+        r = await client.send(client.build_request("POST", path, json=body, headers=headers, params=params),
+                              stream=stream)
+        if settings.sysmerge and r.status_code >= 400 and sysmerge.mid_system(body):
+            await r.aread()
+            if sysmerge.REJECTED.search(r.text):
+                await r.aclose()
+                merge_models.add(str(body.get("model")))
+                if "sysmerge" not in warned:
+                    warn("sysmerge", "the model's chat template only accepts a system message at the start, "
+                         "and this app sends more later on. Moving them into the conversation (sysmerge).")
+                sysmerge.merge(body)
+                fixes.append("sysmerge")
+                r = await client.send(client.build_request("POST", path, json=body, headers=headers,
+                                                           params=params), stream=stream)
+        return r
+
+    async def chunks(r: httpx.Response):
+        if hasattr(r, "_content"):       # already read (an error we looked at)
+            yield r.content
+            return
+        async for c in r.aiter_raw():
+            yield c
+
+    def presend_merge(req: dict, fixes: list[str]) -> None:
+        if settings.sysmerge and str(req.get("model")) in merge_models and sysmerge.merge(req):
+            fixes.append("sysmerge")
 
     async def passthrough(request: Request) -> Response:
         body = await request.body()
@@ -118,6 +152,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             fixes.append(f"side:{kind}")
         elif settings.think_flag and sidecalls.honour_think_flag(req, kind_now):
             fixes.append("think:off")
+        presend_merge(req, fixes)
         headers = _fwd_headers(request.headers)
         path = request.url.path
         stream = bool(req.get("stream"))
@@ -164,16 +199,16 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                              "response": resp_bytes.decode("utf-8", "replace"), **(extra or {})})
 
         if not armed:
-            up = client.build_request("POST", path, json=req, headers=headers, params=request.query_params)
             try:
-                r = await client.send(up, stream=True)
+                r = await send_upstream(req, path, headers, request.query_params, True,
+                                        fixes)
             except httpx.TransportError as e:
                 return unreachable(e)
             buf: list[bytes] = []
 
             async def gen():
                 try:
-                    async for chunk in r.aiter_raw():
+                    async for chunk in chunks(r):
                         buf.append(chunk)
                         yield chunk
                 finally:
@@ -186,7 +221,8 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         # Nothing is streamed meanwhile, so watch the app: if it gives up (the user
         # pressed Esc), stop the model too instead of letting it run on and block the
         # next request on a single-slot server.
-        task = asyncio.ensure_future(client.post(path, json=req, headers=headers, params=request.query_params))
+        task = asyncio.ensure_future(send_upstream(req, path, headers, request.query_params, False,
+                                                   fixes))
         while True:
             done, _ = await asyncio.wait({task}, timeout=0.5)
             if done:
@@ -227,7 +263,59 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         media = r.headers.get("content-type") or ("text/event-stream" if stream else "application/json")
         return StreamingResponse(gen2(), status_code=r.status_code, media_type=media)
 
+    async def messages(request: Request) -> Response:
+        """Anthropic Messages API (Claude Code). The prefix fix (billing header) and the
+        system-message guard apply here so far; everything else is passed through."""
+        t0 = time.time()
+        raw = await request.body()
+        try:
+            req = json.loads(raw)
+        except ValueError:
+            return await passthrough(request)
+        if not isinstance(req, dict):
+            return await passthrough(request)
+        original = copy.deepcopy(req) if trace.enabled else None
+        fixes: list[str] = []
+        if settings.prefix and anthropic.drop_billing_header(req):
+            fixes.append("prefix")
+        presend_merge(req, fixes)
+        stats["chats"] += 1
+        num = stats["chats"]
+        try:
+            r = await send_upstream(req, request.url.path, _fwd_headers(request.headers), request.query_params,
+                                    True, fixes)
+        except httpx.TransportError as e:
+            return unreachable(e)
+        buf: list[bytes] = []
+        first_out: list[float] = []      # when the first answer token arrived ~ end of prompt reading
+
+        async def gen():
+            try:
+                async for chunk in chunks(r):
+                    if not first_out and b"content_block_delta" in chunk:
+                        first_out.append(time.time() - t0)
+                    buf.append(chunk)
+                    yield chunk
+            finally:
+                await r.aclose()
+                body = b"".join(buf)
+                u = anthropic.usage(body)
+                if settings.log:
+                    read = f"prompt read {u.get('input_tokens', 0):,}, reused {u.get('cache_read_input_tokens', 0):,}  "                         if u else ""
+                    print(f"localagent: #{num}  {time.time() - t0:6.1f}s  {read}fixes: {', '.join(fixes) or '-'}",
+                          file=sys.stderr, flush=True)
+                if trace.enabled:
+                    trace.write({"t": t0, "path": request.url.path, "fixes": fixes, "armed": False,
+                                 "total_s": round(time.time() - t0, 2),
+                                 "prefill_s": round(first_out[0], 2) if first_out else None,
+                                 "status": r.status_code, "request": original,
+                                 "response": body.decode("utf-8", "replace")})
+
+        return StreamingResponse(gen(), status_code=r.status_code, headers=_resp_headers(r.headers),
+                                 media_type=r.headers.get("content-type"))
+
     routes = [
+        Route("/v1/messages", messages, methods=["POST"]),
         Route("/v1/chat/completions", chat, methods=["POST"]),
         Route("/chat/completions", chat, methods=["POST"]),
         Route("/{path:path}", passthrough, methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),

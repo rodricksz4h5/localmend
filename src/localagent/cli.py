@@ -32,9 +32,10 @@ def serve(a) -> None:
     from .upstream import base_url
     s = Settings(upstream=base_url(a.upstream), prefix=not a.no_prefix, learn=not a.no_learn,
                  verify=not a.no_verify, sidecalls=not a.no_sidecalls, think_flag=not a.no_think_flag,
+                 sysmerge=not a.no_sysmerge,
                  trace_path=a.trace, log=not a.quiet)
     on = [n for n, v in (("prefix", s.prefix), ("verify", s.verify), ("sidecalls", s.sidecalls),
-                                    ("think-flag", s.think_flag)) if v]
+                                    ("think-flag", s.think_flag), ("sysmerge", s.sysmerge)) if v]
     print(f"localagent: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}"
           + (f"  trace: {s.trace_path}" if s.trace_path else ""), file=sys.stderr)
     from .server import LOOPBACK_HOSTS
@@ -90,6 +91,8 @@ def main(argv=None) -> None:
     sp.add_argument("--no-sidecalls", action="store_true", help="don't turn thinking off for title/side requests")
     sp.add_argument("--no-think-flag", action="store_true",
                     help="don't translate an app's `think: false` into the server's own no-thinking switch")
+    sp.add_argument("--no-sysmerge", action="store_true",
+                    help="don't fold later system messages into the conversation when the server rejects them")
     sp.set_defaults(fn=serve)
     rp = sub.add_parser("report", help="summarise a trace file")
     rp.add_argument("trace")
