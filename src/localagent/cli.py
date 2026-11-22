@@ -37,7 +37,11 @@ def serve(a) -> None:
                                     ("think-flag", s.think_flag)) if v]
     print(f"localagent: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}"
           + (f"  trace: {s.trace_path}" if s.trace_path else ""), file=sys.stderr)
-    uvicorn.run(build_app(s), host=a.host, port=a.port, log_level="warning")
+    from .server import LOOPBACK_HOSTS
+    # On localhost, only accept requests addressed to localhost (blocks DNS rebinding
+    # from web pages). With --host 0.0.0.0 the user chose to be reachable by any name.
+    hosts = LOOPBACK_HOSTS if a.host in ("127.0.0.1", "localhost", "::1") else None
+    uvicorn.run(build_app(s, allowed_hosts=hosts), host=a.host, port=a.port, log_level="warning")
 
 
 def report(a) -> None:
@@ -75,7 +79,7 @@ def main(argv=None) -> None:
     sp = sub.add_parser("serve", help="run the proxy")
     sp.add_argument("--upstream", default="http://127.0.0.1:8080", help="OpenAI-compatible server (llama.cpp, Ollama, vLLM)")
     sp.add_argument("--host", default="127.0.0.1")
-    sp.add_argument("--port", type=int, default=4141)
+    sp.add_argument("--port", type=int, default=4747)
     sp.add_argument("--trace", help="write a JSONL trace of every exchange to this file")
     sp.add_argument("--observe", action="store_true",
                     help="all fixes off, just record a trace (default localagent-trace.jsonl) for `localagent doctor`")

@@ -126,3 +126,12 @@ def test_learns_two_separate_volatile_regions():
     assert r2["messages"][0]["content"] == r3["messages"][0]["content"]
     u = r3["messages"][1]["content"]
     assert "Project: /c" in u and "Session started: 12:30" in u and u.endswith("t3")
+
+
+def test_tool_less_chat_apps_are_not_learned():
+    # In a chat app the changing part is often a real instruction (persona, rules): keep it.
+    st = PrefixStabilizer()
+    for v in ("/a", "/b", "/c"):
+        r = generic_req(v, "t")
+        del r["tools"]
+        assert st.apply(r) == []

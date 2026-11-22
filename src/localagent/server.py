@@ -9,6 +9,8 @@ from dataclasses import dataclass
 
 import httpx
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
@@ -38,7 +40,17 @@ def _fwd_headers(h) -> dict:
     return {k: v for k, v in h.items() if k.lower() not in HOP_HEADERS}
 
 
-def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> Starlette:
+def _resp_headers(h) -> dict:
+    # content-type is set separately; content-encoding would be wrong after httpx decoding
+    skip = HOP_HEADERS | {"content-type", "content-encoding", "date", "server"}
+    return {k: v for k, v in h.items() if k.lower() not in skip}
+
+
+LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
+
+
+def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = None,
+              allowed_hosts: list[str] | None = None) -> Starlette:
     client = httpx.AsyncClient(base_url=upstream.base_url(settings.upstream), timeout=settings.timeout,
                                transport=transport)
     stabilizer = PrefixStabilizer(learn=settings.learn)
@@ -83,7 +95,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             finally:
                 await r.aclose()
 
-        return StreamingResponse(gen(), status_code=r.status_code,
+        return StreamingResponse(gen(), status_code=r.status_code, headers=_resp_headers(r.headers),
                                  media_type=r.headers.get("content-type"))
 
     async def chat(request: Request) -> Response:
@@ -96,12 +108,13 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         if not isinstance(req, dict):
             return await passthrough(request)
         original = copy.deepcopy(req) if trace.enabled else None
+        kind_now = await server_type()     # once per request: detection can take seconds
         fixes: list[str] = []
         if settings.prefix and stabilizer.apply(req):
             fixes.append("prefix")
-        if settings.sidecalls and (kind := sidecalls.apply(req, await server_type())):
+        if settings.sidecalls and (kind := sidecalls.apply(req, kind_now)):
             fixes.append(f"side:{kind}")
-        elif settings.think_flag and sidecalls.honour_think_flag(req, await server_type()):
+        elif settings.think_flag and sidecalls.honour_think_flag(req, kind_now):
             fixes.append("think:off")
         headers = _fwd_headers(request.headers)
         path = request.url.path
@@ -110,11 +123,10 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         armed = settings.verify and not nudged_before and verify.should_arm(req)
         if nudged_before and sessions.restore(req):
             fixes.append("verify:keep")
-            if sessions.wrap_up(req, await server_type()):
+            if sessions.wrap_up(req, kind_now):
                 fixes.append("verify:wrapup")
 
         sent = req
-        kind_now = await server_type()
         if kind_now == upstream.OLLAMA and not stats["gpu_checked"] and stats["chats"] >= 1:
             cpu = await upstream.ollama_cpu_only(client)
             if cpu is not None:       # a model is loaded: one answer is enough
@@ -161,16 +173,17 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         if first.status_code != 200 or not s.is_final_answer:
             record(first.content)
             return Response(first.content, status_code=first.status_code, media_type=first.headers.get("content-type"))
-        fixes.append("verify")
-        sessions.mark(req, s.content)
         second_req = verify.nudged(req, s.content)
         up = client.build_request("POST", path, json=second_req, headers=headers, params=request.query_params)
         try:
             r = await client.send(up, stream=True)
         except httpx.TransportError:
-            # The nudge couldn't be sent: hand the model's own answer back unchanged.
+            # The nudge couldn't be sent: hand the model's own answer back unchanged,
+            # and don't remember a nudge the model never saw.
             record(first.content)
             return Response(first.content, status_code=first.status_code, media_type=first.headers.get("content-type"))
+        fixes.append("verify")
+        sessions.mark(req, s.content)
         buf2: list[bytes] = []
 
         async def gen2():
@@ -188,8 +201,13 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
     routes = [
         Route("/v1/chat/completions", chat, methods=["POST"]),
         Route("/chat/completions", chat, methods=["POST"]),
-        Route("/{path:path}", passthrough, methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"]),
+        Route("/{path:path}", passthrough, methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),
     ]
-    app = Starlette(routes=routes)
+    middleware = []
+    if allowed_hosts:
+        # A web page can point its own domain at 127.0.0.1 (DNS rebinding) and then
+        # talk to the proxy from the browser; only accept requests addressed to us.
+        middleware.append(Middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts))
+    app = Starlette(routes=routes, middleware=middleware)
     app.state.stabilizer = stabilizer
     return app

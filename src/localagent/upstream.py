@@ -25,27 +25,27 @@ def base_url(url: str) -> str:
 
 
 async def detect(client: httpx.AsyncClient) -> str | None:
-    """Server kind, or None if the server could not be reached (try again later)."""
-    reached = False
-    try:
-        r = await client.get("/api/version", timeout=5)
-        reached = True
-        if r.status_code == 200 and "version" in r.json():
-            return OLLAMA
-    except httpx.TransportError:
-        pass
-    except (httpx.HTTPError, ValueError):
-        reached = True
-    try:
-        r = await client.get("/props", timeout=5)
-        reached = True
-        if r.status_code == 200 and "default_generation_settings" in r.json():
-            return LLAMACPP
-    except httpx.TransportError:
-        pass
-    except (httpx.HTTPError, ValueError):
-        reached = True
-    return OTHER if reached else None
+    """Server kind, or None if it can't be told yet (try again later).
+
+    "Can't tell yet" covers an unreachable server and one that answers with an
+    error, e.g. llama-server returns 503 while it is still loading the model:
+    remembering "other" then would lose the no-thinking switch for the whole run."""
+    unsure = False
+    for path, kind, key in (("/api/version", OLLAMA, "version"), ("/props", LLAMACPP, "default_generation_settings")):
+        try:
+            r = await client.get(path, timeout=5)
+        except httpx.HTTPError:
+            unsure = True
+            continue
+        if r.status_code >= 500:
+            unsure = True
+            continue
+        try:
+            if r.status_code == 200 and key in r.json():
+                return kind
+        except (ValueError, TypeError, AttributeError):
+            pass
+    return None if unsure else OTHER
 
 
 def thinking_off(req: dict, kind: str) -> None:

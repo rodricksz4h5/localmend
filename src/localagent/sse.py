@@ -22,7 +22,8 @@ class Summary:
 def summarize(raw: bytes | str) -> Summary:
     text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
     s = Summary()
-    if "data:" not in text:
+    # A plain JSON reply starts with "{"; its content may itself contain "data:" (YAML, docs).
+    if text.lstrip().startswith("{") or "data:" not in text:
         try:
             j = json.loads(text)
         except ValueError:

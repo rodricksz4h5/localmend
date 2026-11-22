@@ -4,7 +4,7 @@ Each task is copied to a fresh git workspace, the agent gets the task prompt,
 and a hidden pytest file (never visible to the agent) grades the result.
 
     python bench/run.py --label base --base-url http://127.0.0.1:8080/v1 --model qwen
-    python bench/run.py --label fixed --base-url http://127.0.0.1:4141/v1 --model qwen
+    python bench/run.py --label fixed --base-url http://127.0.0.1:4747/v1 --model qwen
 
 Harnesses: OpenCode (`opencode run`) and Hermes (`hermes chat -q`). Each run
 gets its own config and data dirs, so your own setup is never touched.
@@ -83,7 +83,7 @@ def hermes_env(home: Path, base_url: str, model: str, ctx: int) -> dict:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--label", required=True)
-    p.add_argument("--base-url", required=True, help="OpenAI-compatible base URL, e.g. http://127.0.0.1:4141/v1")
+    p.add_argument("--base-url", required=True, help="OpenAI-compatible base URL, e.g. http://127.0.0.1:4747/v1")
     p.add_argument("--model", required=True)
     p.add_argument("--harness", choices=["opencode", "hermes"], default="opencode")
     p.add_argument("--opencode", default="opencode", help="path to the opencode binary")

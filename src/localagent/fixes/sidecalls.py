@@ -72,7 +72,10 @@ def apply(req: dict, server: str = "other") -> str | None:
         return name
     for k in ("max_tokens", "max_completion_tokens"):
         if k in req:
-            req[k] = min(int(req[k] or cap), cap)
+            try:
+                req[k] = min(int(req[k] or cap), cap)
+            except (TypeError, ValueError):   # the app sent something odd: use the cap
+                req[k] = cap
     if "max_tokens" not in req and "max_completion_tokens" not in req:
         req["max_tokens"] = cap
     return name

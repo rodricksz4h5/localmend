@@ -7,7 +7,7 @@ server (llama.cpp, Ollama, vLLM). It finds and fixes the ways agent harnesses wa
 small model's time on a laptop, without changing the agent or the model.
 
 ```
-OpenCode / Hermes / …  ──►  localagent :4141  ──►  llama.cpp / Ollama :8080
+OpenCode / Hermes / …  ──►  localagent :4747  ──►  llama.cpp / Ollama :8080
 ```
 
 ## Why
@@ -156,7 +156,7 @@ llama-server -m Qwen3.5-4B-Q4_K_M.gguf --jinja -ngl 99 -c 20480 --port 8080
 # 2. the proxy
 uvx --from git+https://github.com/<owner>/localagent localagent serve --upstream http://127.0.0.1:8080
 
-# 3. point your agent's OpenAI-compatible provider at http://127.0.0.1:4141/v1
+# 3. point your agent's OpenAI-compatible provider at http://127.0.0.1:4747/v1
 ```
 
 ### Diagnose your own setup
@@ -191,22 +191,56 @@ anything you typed). They stay on your machine; read one before sharing it.
 - `--upstream` takes the server address with or without `/v1`.
 - The proxy listens on `127.0.0.1` only. `--host 0.0.0.0` makes it reachable from your
   network **without any password**, so anyone there could use your model through it.
-- If the model server isn't running, requests get a clear `502` saying so, and
-  localagent picks the server up as soon as it starts.
+- If the model server isn't running (or llama.cpp is still loading the model), requests
+  get a clear `502` and localagent recognises the server as soon as it is ready.
+- On `127.0.0.1` the proxy only answers requests addressed to `localhost`/`127.0.0.1`, so a
+  web page can't reach it through DNS rebinding.
+- When `prefix` learns a changing part of an agent's system prompt, it prints that part
+  once. Learning only happens for agents (requests with tools), never for plain chat apps,
+  where the changing part is usually a real instruction.
 
 ### Known limits
 
 - Only `/v1/chat/completions` is inspected. Everything else (Ollama's native `/api/chat`,
-  the Responses API, embeddings) passes through untouched.
-- While verify holds a final answer to check it, the app sees no output until the
-  model's next answer starts. Apps with a short first-byte timeout may give up first.
+  the Responses API, Anthropic's `/v1/messages`, embeddings) passes through untouched.
+- After an edit with no check yet, verify reads each answer in full before passing it on,
+  so the app sees no streaming output for those turns. Apps with a short first-byte
+  timeout may give up first. `--no-verify` turns this off.
+- The wrap-up budget is per task: a new message from you in the same chat resets it.
 - Ollama ignores `tool_choice`, so there the wrap-up is a request, not a rule.
+
+## FAQ
+
+**Why not llama.cpp's `--cache-reuse`?** It can reuse chunks of a prompt after a change, but
+not on hybrid models like Qwen3.5, and Ollama has nothing like it. Moving the changing text
+out of the system prompt works on every server. If your llama-server runs several slots
+(`-np`), a new session may also land in a slot that holds a different prompt.
+
+**Why not just tell the agent "run the tests before you finish" (e.g. in AGENTS.md)?** Try
+it: if it works for your model, use `--no-verify`. We haven't measured it against verify
+yet. Verify only steps in when the model edited code and ran nothing since, and only once
+per task.
+
+**Does it send anything anywhere?** No. It only talks to the `--upstream` you give it. Traces
+are written only if you ask for one.
+
+## Related tools
+
+| | finds the cause | fixes it | verify | side calls / thinking |
+|---|---|---|---|---|
+| [cachekeeper](https://github.com/Monem-Benjeddou/cachekeeper) | cache misses, live | no (observe only) | no | no |
+| [local-llm-kv-cache](https://github.com/the-code-foundry/local-llm-kv-cache) | no | saves llama.cpp's cache to disk | no | no |
+| [ollama-nothink-proxy](https://github.com/FreeWizardWu/ollama-nothink-proxy) | no | no | no | thinking off for every request |
+| localagent | cache, side calls, thinking, unverified finish (`doctor`) | yes | yes | only for side calls and an explicit `think: false` |
+
+cachekeeper's live per-request view of cache misses is more detailed than ours; use it
+alongside if that's what you need (it also defaults to port 4141, ours is 4747).
 
 ## Reproduce the benchmark
 
 ```bash
 python bench/run.py --label base  --base-url http://127.0.0.1:8080/v1 --model qwen --opencode /path/to/opencode
-python bench/run.py --label fixed --base-url http://127.0.0.1:4141/v1 --model qwen --opencode /path/to/opencode
+python bench/run.py --label fixed --base-url http://127.0.0.1:4747/v1 --model qwen --opencode /path/to/opencode
 python bench/compare.py bench/results/base bench/results/fixed
 ```
 
@@ -219,3 +253,10 @@ Early. Works with any OpenAI-compatible chat completions server (streaming and
 non-streaming). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent; llama.cpp
 and Ollama), Gemma 4 E4B (OpenCode 2.3, Ollama) and Odysseus (Qwen3.5-4B, Ollama).
 More models and apps are next.
+
+## Development
+
+```bash
+pip install -e . pytest
+python -m pytest -q       # no model server needed
+```

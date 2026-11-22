@@ -21,6 +21,7 @@ import difflib
 import hashlib
 import json
 import re
+import sys
 import threading
 from dataclasses import dataclass, field
 
@@ -127,6 +128,10 @@ class PrefixStabilizer:
             if any(r.before == before for r in k.regions):
                 continue
             k.regions.append(Region(before, after))
+            # Say once what will be moved, so nobody's prompt is rewritten silently.
+            shown = raw[start:end].strip().replace("\n", " | ")[:100]
+            print(f"localagent: prefix learned a changing part of the system prompt; it is moved to the "
+                  f"first user message from now on: {shown!r}", file=sys.stderr, flush=True)
 
     def apply(self, req: dict) -> list[str]:
         """Mutate `req` in place. Returns the moved text chunks (empty if nothing moved)."""
@@ -142,7 +147,10 @@ class PrefixStabilizer:
         with self._lock:
             k = self._keys.setdefault(self._key(req), _Key())
             new_sys, moved = self._extract_known(system)
-            if self.learn:
+            # Learn only for agents (requests with tools). In a tool-less chat app the
+            # part of the system prompt that changes is often a real instruction (a
+            # persona, a rule section picked per message) that must stay a system prompt.
+            if self.learn and req.get("tools"):
                 # learn on the prompt as it looks after known patterns are removed
                 self._maybe_learn(k, new_sys)
                 k.last = new_sys

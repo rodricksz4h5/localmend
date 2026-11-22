@@ -191,6 +191,11 @@ class Sessions:
         e = self._get(req)
         if e is None or not req.get("tools"):
             return False
+        # The user has typed something since the nudge: a new task in the same chat
+        # (e.g. "now add a --verbose flag"). The budget was for the old one.
+        after = (req.get("messages") or [])[e["idx"] + len(e["inject"]):]
+        if any(m.get("role") == "user" for m in after):
+            return False
         harness_turns = _assistant_turns(req.get("messages") or []) - sum(m["role"] == "assistant" for m in e["inject"])
         used = harness_turns - e["turns"]
         if used < BUDGET:

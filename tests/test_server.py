@@ -344,3 +344,90 @@ def test_two_sessions_with_the_same_opening_never_share_a_nudge():
     chat(c, b)
     sent = fake.seen[-1][1]["messages"]
     assert not any(m.get("content", "").startswith("Before you finish") for m in sent if m["role"] == "user")
+
+
+def test_wrap_up_stops_when_the_user_gives_a_new_task():
+    done = sse({"content": "Done."})
+    run = sse({"tool_calls": [{"index": 0, "id": "9", "type": "function",
+                               "function": {"name": "bash", "arguments": "{}"}}]}, finish="tool_calls")
+    fake = FakeUpstream(done, run, done, done)
+    c = client(fake)
+    h = edited_history()
+    chat(c, h)                                   # nudged
+    for i in range(2, 8):
+        h = h + _turn(i, "bash")                 # budget spent
+    chat(c, h)
+    assert fake.seen[-1][1].get("tool_choice") == "none"
+    h = h + [{"role": "assistant", "content": "Done."}, {"role": "user", "content": "now add a --verbose flag"}]
+    chat(c, h)                                   # new instruction in the same chat
+    sent = fake.seen[-1][1]
+    assert "tool_choice" not in sent and "final answer" not in str(sent["messages"][-1]["content"])
+
+
+def test_failed_nudge_is_not_remembered():
+    done = sse({"content": "Done."})
+
+    class DropsSecond(FakeUpstream):
+        n = 0
+
+        def __call__(self, request):
+            if request.url.path.endswith("/chat/completions"):
+                self.n += 1
+                if self.n == 2:
+                    raise httpx.ConnectError("gone", request=request)
+            return super().__call__(request)
+
+    fake = DropsSecond(done, done, done)
+    c = client(fake)
+    r = chat(c, edited_history())
+    assert r.text == done                        # the model's own answer, unchanged
+    h = edited_history() + [{"role": "assistant", "content": "Done."}, {"role": "user", "content": "thanks"}]
+    chat(c, h)
+    msgs = fake.seen[1][1]["messages"]           # the app's next request, as sent on
+    assert sum(m.get("content") == "Done." for m in msgs) == 1   # no re-inserted copy
+
+
+def test_llama_server_still_loading_is_detected_once_ready():
+    class Loading(FakeUpstream):
+        ready = False
+
+        def __call__(self, request):
+            if request.url.path in ("/api/version", "/props") and not self.ready:
+                return httpx.Response(503, json={"error": {"message": "Loading model"}})
+            return super().__call__(request)
+
+    fake = Loading(sse({"content": "t"}), sse({"content": "t"}), kind="llama.cpp")
+    c = client(fake)
+    title = {"model": "m", "stream": True, "messages": [
+        {"role": "system", "content": "You are a title generator. Output only a title."},
+        {"role": "user", "content": "x"}]}
+    c.post("/v1/chat/completions", json=title)
+    fake.ready = True
+    c.post("/v1/chat/completions", json=title)
+    assert fake.seen[-1][1]["reasoning_effort"] == "none"   # not stuck on "unknown server"
+
+
+def test_plain_json_answer_containing_data_colon():
+    from localagent.sse import summarize
+    body = json.dumps({"choices": [{"message": {"content": "env:\n  data: /var/lib"}, "finish_reason": "stop"}]})
+    s = summarize(body)
+    assert s.finish == "stop" and s.is_final_answer and "data:" in s.content
+
+
+def test_requests_for_other_host_names_are_refused():
+    fake = FakeUpstream(sse({"content": "x"}))
+    from localagent.server import LOOPBACK_HOSTS
+    app = build_app(Settings(upstream="http://up"), transport=httpx.MockTransport(fake), allowed_hosts=LOOPBACK_HOSTS)
+    ok = TestClient(app, base_url="http://127.0.0.1:4747")
+    assert chat(ok, [{"role": "user", "content": "hi"}]).status_code == 200
+    evil = TestClient(app, base_url="http://attacker.example:4747")
+    assert chat(evil, [{"role": "user", "content": "hi"}]).status_code == 400
+    assert len(fake.seen) == 1
+
+
+def test_odd_max_tokens_on_a_title_does_not_crash():
+    fake = FakeUpstream(sse({"content": "t"}), kind="llama.cpp")
+    r = client(fake).post("/v1/chat/completions", json={"model": "m", "stream": True, "max_tokens": "lots", "messages": [
+        {"role": "system", "content": "You are a title generator. Output only a title."},
+        {"role": "user", "content": "x"}]})
+    assert r.status_code == 200 and fake.seen[-1][1]["max_tokens"] == 64
