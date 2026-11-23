@@ -203,11 +203,27 @@ llama-server -m Qwen3.5-4B-Q4_K_M.gguf --jinja -ngl 99 -c 20480 --port 8080
 
 #    or Ollama: OLLAMA_CONTEXT_LENGTH=32768 OLLAMA_IGPU_ENABLE=1 ollama serve   (upstream :11434)
 
-# 2. the proxy
-uvx --from git+https://github.com/<owner>/localagent localagent serve --upstream http://127.0.0.1:8080
+# 2. the proxy (uv brings its own Python if yours is older than 3.10)
+uv tool install git+https://github.com/<owner>/localagent      # or: pipx install git+...
+localagent serve --upstream http://127.0.0.1:8080
 
 # 3. point your agent's OpenAI-compatible provider at http://127.0.0.1:4747/v1
+#    (Claude Code: ANTHROPIC_BASE_URL=http://127.0.0.1:4747, see above)
 ```
+
+**On a Mac** the same steps work; the server side is:
+
+```bash
+brew install llama.cpp                 # Metal (Apple GPU) support is built in
+llama-server -m Qwen3.5-4B-Q4_K_M.gguf --jinja -c 32768 --port 8080
+
+# or the Ollama app: raise its context length in Settings, or
+launchctl setenv OLLAMA_CONTEXT_LENGTH 32768    # then quit and reopen Ollama
+```
+
+No `OLLAMA_IGPU_ENABLE` there: on Apple Silicon Ollama uses the GPU by itself. LM Studio and
+`mlx_lm.server` also speak the OpenAI API, so localagent can sit in front of them too
+(prefix, verify, sidecalls and sysmerge work on any such server; not measured there yet).
 
 Each request prints one line: time, prompt tokens read vs reused, thinking length, and
 which fixes fired (`--quiet` turns this off).
@@ -311,7 +327,8 @@ Early. Works with any OpenAI-compatible chat completions server (streaming and
 non-streaming), and with Anthropic Messages servers for Claude Code (tested on llama.cpp only). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent; llama.cpp
 and Ollama), Gemma 4 E4B (OpenCode 2.3, Ollama), Odysseus (Qwen3.5-4B, Ollama) and Claude Code (Qwen3.5-4B,
 llama.cpp).
-More models and apps are next.
+All measurements so far are from one Windows laptop (Intel iGPU); the tests also run on Linux
+and macOS. More models, apps and machines (Apple Silicon first) are next.
 
 ## Development
 

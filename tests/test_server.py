@@ -1,5 +1,6 @@
 """End-to-end through the proxy with a fake upstream server."""
 import json
+import sys
 
 import httpx
 from starlette.testclient import TestClient
@@ -213,7 +214,8 @@ def test_no_warning_when_prompt_fits(capsys):
     assert "PROBLEM" not in capsys.readouterr().err
 
 
-def test_warns_when_ollama_runs_on_cpu(capsys):
+def test_warns_when_ollama_runs_on_cpu(capsys, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")      # the advice differs on macOS
     fake = FakeUpstream(sse({"content": "a"}), sse({"content": "b"}), kind="ollama", vram=0)
     c = client(fake)
     chat(c, [{"role": "user", "content": "hi"}])
@@ -439,3 +441,10 @@ def test_one_line_per_request_when_logging(capsys):
     chat(TestClient(app), [{"role": "user", "content": "hi"}])
     err = capsys.readouterr().err
     assert "#1" in err and "fixes: -" in err
+
+
+def test_gpu_advice_fits_the_platform():
+    from localagent import checks
+    assert "OLLAMA_IGPU_ENABLE" in checks.gpu_message("win32") and "OLLAMA_IGPU_ENABLE" in checks.gpu_message("linux")
+    mac = checks.gpu_message("darwin")
+    assert "Apple Silicon" in mac and "OLLAMA_IGPU_ENABLE" not in mac

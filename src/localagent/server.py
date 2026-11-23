@@ -169,7 +169,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             if cpu is not None:       # a model is loaded: one answer is enough
                 stats["gpu_checked"] = True
                 if cpu:
-                    warn("gpu", checks.IGPU_MESSAGE)
+                    warn("gpu", checks.gpu_message())
         stats["chats"] += 1
         num = stats["chats"]
 

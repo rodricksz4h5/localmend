@@ -27,12 +27,15 @@ HERE = Path(__file__).parent
 
 
 def keep_awake() -> None:
-    """Ask Windows not to sleep (or turn the screen off, which on Modern Standby
-    laptops is the same thing) while this process runs. Ends when it exits."""
+    """Ask the OS not to sleep while this process runs (Windows: also keep the screen
+    on, which on Modern Standby laptops is the same thing; macOS: caffeinate)."""
     if os.name == "nt":
         import ctypes
         ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x1, 0x2
         ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
+    elif sys.platform == "darwin":
+        # macOS: caffeinate keeps the Mac awake until this process (-w pid) exits
+        subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
 
 
 def git(ws: Path, *args: str) -> str:

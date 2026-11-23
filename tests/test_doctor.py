@@ -95,7 +95,7 @@ def test_claude_code_names_every_changing_part(tmp_path):
         rules = "".join(f"Rule {i}.\n" for i in range(40))
         q = {"model": "q", "tools": [{"name": "Bash"}, {"name": "Edit"}],
              "system": [{"type": "text", "text": f"x-anthropic-billing-header: cc_version=2.1.330.{ver};"},
-                        {"type": "text", "text": rules + f"You have a persistent file-based memory at `C:\p\{project}\memory\`. Use it.\n" + rules}],
+                        {"type": "text", "text": rules + f"You have a persistent file-based memory at `/Users/u/.claude/projects/{project}/memory/`. Use it.\n" + rules}],
              "messages": [{"role": "user", "content": [{"type": "text", "text": first}]}]}
         resp = 'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}\n\n'
         return {"path": "/v1/messages", "total_s": 100, "request": q, "response": resp}

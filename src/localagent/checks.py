@@ -46,3 +46,14 @@ def truncation_message(est: int, seen: int, server: str) -> str:
 IGPU_MESSAGE = ("PROBLEM gpu: Ollama is running this model on the CPU only. On Intel/AMD integrated GPUs "
                 "Ollama skips the GPU unless you set OLLAMA_IGPU_ENABLE=1 and restart it "
                 "(check with `ollama ps`: PROCESSOR should not say 100% CPU).")
+MAC_GPU_MESSAGE = ("PROBLEM gpu: Ollama is running this model on the CPU only (check with `ollama ps`). On Apple "
+                   "Silicon Ollama uses the GPU by itself, so this usually means the model plus its context doesn't "
+                   "fit in the memory macOS gives the GPU: try a smaller model, quantization or context. On Intel "
+                   "Macs Ollama runs on the CPU only.")
+
+
+def gpu_message(platform: str | None = None) -> str:
+    """The CPU-only warning, with advice for the machine localagent runs on
+    (normally the same machine as Ollama)."""
+    import sys
+    return MAC_GPU_MESSAGE if (platform or sys.platform) == "darwin" else IGPU_MESSAGE
