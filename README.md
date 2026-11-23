@@ -195,6 +195,8 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:4747     # just the address, no /v1
 export ANTHROPIC_AUTH_TOKEN=local
 export ANTHROPIC_MODEL=qwen ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen   # llama-server takes any name; Ollama: e.g. qwen3.5:4b
 export CLAUDE_CODE_MAX_CONTEXT_TOKENS=32768         # your server's context; else Claude Code assumes 1M and overflows it
+export CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096           # needed with the line above: Claude Code keeps room for a 32k
+                                                    # reply, so a 32k window looks full and it compacts every turn
 export API_TIMEOUT_MS=3600000                       # a session's first request can take minutes on a laptop
 claude
 ```
@@ -203,7 +205,8 @@ PowerShell:
 
 ```powershell
 $env:ANTHROPIC_BASE_URL="http://127.0.0.1:4747"; $env:ANTHROPIC_AUTH_TOKEN="local"; $env:ANTHROPIC_MODEL="qwen"
-$env:ANTHROPIC_DEFAULT_HAIKU_MODEL="qwen"; $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS="32768"; $env:API_TIMEOUT_MS="3600000"
+$env:ANTHROPIC_DEFAULT_HAIKU_MODEL="qwen"; $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS="32768"; $env:CLAUDE_CODE_MAX_OUTPUT_TOKENS="4096"
+$env:API_TIMEOUT_MS="3600000"
 claude
 ```
 
