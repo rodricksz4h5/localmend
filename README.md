@@ -327,8 +327,8 @@ Early. Works with any OpenAI-compatible chat completions server (streaming and
 non-streaming), and with Anthropic Messages servers for Claude Code (tested on llama.cpp only). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent; llama.cpp
 and Ollama), Gemma 4 E4B (OpenCode 2.3, Ollama), Odysseus (Qwen3.5-4B, Ollama) and Claude Code (Qwen3.5-4B,
 llama.cpp).
-All measurements so far are from one Windows laptop (Intel iGPU); the tests also run on Linux
-and macOS. More models, apps and machines (Apple Silicon first) are next.
+All measurements so far are from one Windows laptop (Intel iGPU); the tests also pass on
+Linux. macOS is not tested on a real Mac yet. More models, apps and machines (Apple Silicon first) are next.
 
 ## Development
 
