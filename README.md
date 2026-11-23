@@ -140,9 +140,9 @@ Verify never fired on Hermes. That is the point of `doctor`: measure first, fix 
 - Some replies in both runs were Odysseus asking for approval to run a tool, which the
   test script doesn't answer. Both runs send the same messages.
 
-**Claude Code** (2.1.330, Qwen3.5-4B on llama.cpp, 40k context, 2 small tasks). Claude Code talks
+**Claude Code** (2.1.330, Qwen3.5-4B on llama.cpp Vulkan, 32k context). Claude Code talks
 Anthropic's Messages API, which llama.cpp and Ollama now serve directly, so localagent handles
-`/v1/messages` too (sysmerge and the prefix fix so far; verify and sidecalls are OpenAI-only for now).
+`/v1/messages` too (sysmerge, prefix and verify; sidecalls is OpenAI-only for now).
 
 | | works? | first request of a new session |
 |---|---|---|
@@ -158,6 +158,25 @@ Anthropic's Messages API, which llama.cpp and Ollama now serve directly, so loca
   session, so each new session re-read all ~13k tokens. localagent drops that line (Claude
   Code's own switch for it is `CLAUDE_CODE_ATTRIBUTION_HEADER=0`). Within a session, Claude Code
   already keeps its prompt stable.
+- Further down, the system prompt names the project's memory folder, so every project gets its
+  own prompt and switching projects re-reads it too. localagent moves that line into the first
+  message, like the cwd lines of other agents.
+
+The same 15 tasks as above, run by Claude Code (one run each, every task in its own folder):
+
+| Claude Code → localagent → llama.cpp | passed | total | full prompt re-reads |
+|---|---|---|---|
+| sysmerge only (`--no-prefix --no-verify`) | 15/15 | 84 min | 15 |
+| + prefix (`--no-verify`) | 13/15 | **52 min** | 1 |
+| + prefix + verify (default) | 14/15 | 77 min | 1 |
+
+- prefix: each task used to start by re-reading ~13k tokens (~3.5 min); now only the first
+  task of the run does. That is most of the 84 → 52 min.
+- verify caught both failures of the prefix-only run (a model that forgot to update one file,
+  and one that left a typo in an f-string; both said "done" without running anything). It also
+  cost one task: after the nudge the model kept "improving" working code and broke it. And it
+  adds about 25 min of checking. With one run each, 13 vs 14 vs 15 passes is within noise; the
+  time saving is not. If you'd rather have speed, use `--no-verify`.
 - **On Ollama, localagent doesn't help Claude Code with this model.** Ollama accepts the late
   system message, so Claude Code works without us, and Ollama can't reuse part of a prompt for
   hybrid models like Qwen3.5, so a new session re-reads everything either way (~210 s in both
@@ -234,14 +253,16 @@ anything you typed). They stay on your machine; read one before sharing it.
 
 ### Known limits
 
-- `/v1/chat/completions` gets every fix; `/v1/messages` (Claude Code) gets prefix and sysmerge.
+- `/v1/chat/completions` gets every fix; `/v1/messages` (Claude Code) gets prefix, sysmerge and verify.
   Everything else (Ollama's native `/api/chat`, the Responses API, embeddings) passes through
   untouched.
 - After an edit with no check yet, verify reads each answer in full before passing it on,
   so the app sees no streaming output for those turns. Apps with a short first-byte
   timeout may give up first. `--no-verify` turns this off.
 - The wrap-up budget is per task: a new message from you in the same chat resets it.
-- Ollama ignores `tool_choice`, so there the wrap-up is a request, not a rule.
+- Ollama ignores `tool_choice`, so there the wrap-up is a request, not a rule. On llama.cpp's
+  `/v1/messages` it is only partly kept: in the Claude Code benchmark the model still called a
+  tool in 7 of 12 wrap-ups (the next wrap-up then asks again).
 
 ## FAQ
 
@@ -279,7 +300,9 @@ python bench/compare.py bench/results/base bench/results/fixed
 ```
 
 Each run uses its own isolated agent config and home dir, so your own setup is never
-touched. `--harness hermes` runs Hermes Agent instead (needs ≥64k server context).
+touched. `--harness hermes` runs Hermes Agent instead (needs ≥64k server context);
+`--harness claude --base-url http://127.0.0.1:4747` runs Claude Code (non-interactive; file edits and a
+short list of commands such as python, pytest, ls and grep are pre-approved, see `CLAUDE_TOOLS`).
 
 ## Status
 
