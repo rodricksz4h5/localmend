@@ -87,3 +87,27 @@ def test_claude_code_trace(tmp_path):
     out = "\n".join(diagnose(load(str(p))))
     assert "2 sessions" in out and "PROBLEM chat template" in out and "PROBLEM cache" in out
     assert "CLAUDE_CODE_ATTRIBUTION_HEADER" in out and "Re-reading prompts" in out
+
+
+def test_claude_code_names_every_changing_part(tmp_path):
+    """The billing line is the first change; the memory folder further down must not hide behind it."""
+    def rec(ver, project, first):
+        rules = "".join(f"Rule {i}.\n" for i in range(40))
+        q = {"model": "q", "tools": [{"name": "Bash"}, {"name": "Edit"}],
+             "system": [{"type": "text", "text": f"x-anthropic-billing-header: cc_version=2.1.330.{ver};"},
+                        {"type": "text", "text": rules + f"You have a persistent file-based memory at `C:\p\{project}\memory\`. Use it.\n" + rules}],
+             "messages": [{"role": "user", "content": [{"type": "text", "text": first}]}]}
+        resp = 'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}\n\n'
+        return {"path": "/v1/messages", "total_s": 100, "request": q, "response": resp}
+
+    recs = [rec("b54", "shop", "task one"), rec("f62", "todo", "task two"), rec("a11", "todo", "task three")]
+    out = "\n".join(diagnose(load(write(tmp_path, recs))))
+    assert "changing parts: billing line (2x), project memory folder (1x)" in out
+    assert "memory folder in the system prompt" in out
+
+
+def test_one_kind_of_change_keeps_the_short_report(tmp_path):
+    recs = [rec("You are an agent. cwd=/a. Rules...", "t1", sse(tool="bash")),
+            rec("You are an agent. cwd=/b. Rules...", "t2", sse(tool="bash"))]
+    out = "\n".join(diagnose(load(write(tmp_path, recs))))
+    assert "PROBLEM cache" in out and "changing parts" not in out

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from . import checks
 from .fixes import anthropic, sidecalls, sysmerge, verify
+from .fixes.prefix import _diff_regions
 from .sse import summarize
 
 
@@ -112,6 +113,25 @@ def first_diff(a: str, b: str) -> int:
     return n if len(a) != len(b) else -1
 
 
+def changing_parts(pairs: list[tuple[str, str]]) -> dict[str, tuple[int, str]]:
+    """Every changed region between consecutive system prompts, by kind:
+    {kind: (how many times, first example)}. The first change alone can hide others
+    (Claude Code: the billing line hides the memory folder further down)."""
+    out: dict[str, tuple[int, str]] = {}
+    for old, new in pairs:
+        for start, end in _diff_regions(old, new):
+            text = new[start:end]
+            if "billing-header" in text or "cc_version=" in text:
+                kind = "billing line"
+            elif anthropic.MEMORY_DIR.search(text):
+                kind = "project memory folder"
+            else:
+                kind = "other"
+            n, example = out.get(kind, (0, text.strip()[:100]))
+            out[kind] = (n + 1, example)
+    return out
+
+
 def diagnose(reqs: list[Req]) -> list[str]:
     if not reqs:
         return ["No chat requests in this trace."]
@@ -146,12 +166,14 @@ def diagnose(reqs: list[Req]) -> list[str]:
 
     # Cache breaks: same tool set, system prompt differs between consecutive agent requests.
     breaks = []
+    pairs = []
     last: dict[str, Req] = {}
     for r in agent:
         p = last.get(r.tools_key)
         if p and p.system != r.system:
             i = first_diff(p.system, r.system)
             breaks.append((i, len(r.system), r.system[max(0, i - 30): i + 50]))
+            pairs.append((p.system, r.system))
         last[r.tools_key] = r
     if breaks:
         i, n, ctx = breaks[0]
@@ -161,6 +183,15 @@ def diagnose(reqs: list[Req]) -> list[str]:
         if "cc_version=" in ctx or "billing-header" in ctx:
             lines.append("  (Claude Code's billing line for Anthropic's servers; it changes every session. "
                          "Claude Code's own switch: CLAUDE_CODE_ATTRIBUTION_HEADER=0.)")
+        parts = changing_parts(pairs)
+        if len(parts) > 1 or "project memory folder" in parts:
+            lines.append("  changing parts: " + ", ".join(f"{k} ({n}x)" for k, (n, _) in parts.items()))
+            other = parts.get("other")
+            if other:
+                lines.append(f"  first other change: {other[1]!r}")
+        if "project memory folder" in parts:
+            lines.append("  (Claude Code names the project's memory folder in the system prompt, so each project "
+                         "gets its own prompt and switching projects re-reads it.)")
         lines.append(fix("prefix", "moves the changing part out of the system prompt"))
     else:
         lines.append("ok cache: system prompt is identical across requests.")
