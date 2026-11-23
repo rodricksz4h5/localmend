@@ -448,3 +448,11 @@ def test_gpu_advice_fits_the_platform():
     assert "OLLAMA_IGPU_ENABLE" in checks.gpu_message("win32") and "OLLAMA_IGPU_ENABLE" in checks.gpu_message("linux")
     mac = checks.gpu_message("darwin")
     assert "Apple Silicon" in mac and "OLLAMA_IGPU_ENABLE" not in mac
+
+
+def test_version_flag(capsys):
+    import pytest
+    from localagent.cli import main
+    with pytest.raises(SystemExit):
+        main(["--version"])
+    assert capsys.readouterr().out.startswith("localagent ")

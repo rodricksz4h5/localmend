@@ -8,6 +8,14 @@ import sys
 from .sse import summarize
 
 
+def _version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        return version("localagent")
+    except PackageNotFoundError:
+        return "dev"
+
+
 def port_in_use(host: str, port: int) -> bool:
     """On Windows a second server can bind a busy port without error and never
     receive traffic, so check by connecting first."""
@@ -38,6 +46,8 @@ def serve(a) -> None:
                                     ("think-flag", s.think_flag), ("sysmerge", s.sysmerge)) if v]
     print(f"localagent: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}"
           + (f"  trace: {s.trace_path}" if s.trace_path else ""), file=sys.stderr)
+    print(f"localagent: OpenAI-style apps: base URL http://{a.host}:{a.port}/v1   "
+          f"Claude Code: ANTHROPIC_BASE_URL=http://{a.host}:{a.port}", file=sys.stderr)
     from .server import LOOPBACK_HOSTS
     # On localhost, only accept requests addressed to localhost (blocks DNS rebinding
     # from web pages). With --host 0.0.0.0 the user chose to be reachable by any name.
@@ -46,19 +56,37 @@ def serve(a) -> None:
 
 
 def report(a) -> None:
+    from .fixes import anthropic
+
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    import os
+    if not os.path.exists(a.trace):
+        sys.exit(f"localagent report: no trace at {a.trace}. Record one with `localagent serve --trace FILE` "
+                 "(or --observe).")
     n = 0
     for line in open(a.trace, encoding="utf-8"):
-        r = json.loads(line)
-        if "chat/completions" not in r.get("path", ""):
+        try:
+            r = json.loads(line)
+        except ValueError:          # e.g. the last line of a trace cut off mid-write
+            continue
+        path = r.get("path", "") if isinstance(r, dict) else ""
+        if "chat/completions" in path:
+            s = summarize(r.get("response", ""))
+            t = s.timings or {}
+            read, cached = t.get("prompt_n", "?"), t.get("cache_n", "?")
+            calls, text = [c["name"] for c in s.tool_calls.values()], s.content
+        elif "/messages" in path:   # Anthropic Messages API (Claude Code)
+            u = anthropic.usage(r.get("response", ""))
+            read, cached = u.get("input_tokens", "?"), u.get("cache_read_input_tokens", "?")
+            text, calls, _ = anthropic.text_of(r.get("response", ""))
+        else:
             continue
         n += 1
-        s = summarize(r.get("response", ""))
-        t = s.timings or {}
-        calls = [c["name"] for c in s.tool_calls.values()]
-        print(f"#{n:>3} {r.get('total_s', 0):>7.1f}s  read={t.get('prompt_n', '?'):>6} cached={t.get('cache_n', '?'):>6}  "
-              f"fixes={','.join(r.get('fixes') or []) or '-':<14} calls={calls or '-'}  {s.content[:70]!r}")
+        print(f"#{n:>3} {r.get('total_s', 0):>7.1f}s  read={read:>6} cached={cached:>6}  "
+              f"fixes={','.join(r.get('fixes') or []) or '-':<14} calls={calls or '-'}  {text[:70]!r}")
+    if not n:
+        print("No chat requests in this trace.")
 
 
 def doctor(a) -> None:
@@ -76,11 +104,14 @@ def doctor(a) -> None:
 
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="localagent")
+    p.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     sub = p.add_subparsers(dest="cmd", required=True)
     sp = sub.add_parser("serve", help="run the proxy")
-    sp.add_argument("--upstream", default="http://127.0.0.1:8080", help="OpenAI-compatible server (llama.cpp, Ollama, vLLM)")
-    sp.add_argument("--host", default="127.0.0.1")
-    sp.add_argument("--port", type=int, default=4747)
+    sp.add_argument("--upstream", default="http://127.0.0.1:8080",
+                    help="your model server: llama.cpp, Ollama (:11434), vLLM, LM Studio... (default %(default)s)")
+    sp.add_argument("--host", default="127.0.0.1",
+                    help="address to listen on (default %(default)s; 0.0.0.0 opens it to your network without a password)")
+    sp.add_argument("--port", type=int, default=4747, help="port to listen on (default %(default)s)")
     sp.add_argument("--trace", help="write a JSONL trace of every exchange to this file")
     sp.add_argument("--quiet", action="store_true", help="don't print a line per request")
     sp.add_argument("--observe", action="store_true",

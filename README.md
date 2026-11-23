@@ -183,8 +183,23 @@ setups were run twice):
   hybrid models like Qwen3.5, so a new session re-reads everything either way (~210 s in both
   runs). The prefix fix should still help on non-hybrid models (it did for Gemma 4 with OpenCode).
 
+To run Claude Code this way:
+
 ```bash
-ANTHROPIC_BASE_URL=http://127.0.0.1:4747 ANTHROPIC_AUTH_TOKEN=local ANTHROPIC_MODEL=qwen ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen claude
+export ANTHROPIC_BASE_URL=http://127.0.0.1:4747     # just the address, no /v1
+export ANTHROPIC_AUTH_TOKEN=local
+export ANTHROPIC_MODEL=qwen ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen   # llama-server takes any name; Ollama: e.g. qwen3.5:4b
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS=32768         # your server's context; else Claude Code assumes 1M and overflows it
+export API_TIMEOUT_MS=3600000                       # a session's first request can take minutes on a laptop
+claude
+```
+
+PowerShell:
+
+```powershell
+$env:ANTHROPIC_BASE_URL="http://127.0.0.1:4747"; $env:ANTHROPIC_AUTH_TOKEN="local"; $env:ANTHROPIC_MODEL="qwen"
+$env:ANTHROPIC_DEFAULT_HAIKU_MODEL="qwen"; $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS="32768"; $env:API_TIMEOUT_MS="3600000"
+claude
 ```
 
 Ollama's defaults cost more than any of this. localagent warns about both when it sees them:
@@ -199,7 +214,7 @@ Ollama's defaults cost more than any of this. localagent warns about both when i
 
 ```bash
 # 1. a local model server, e.g. llama.cpp
-llama-server -m Qwen3.5-4B-Q4_K_M.gguf --jinja -ngl 99 -c 20480 --port 8080
+llama-server -m Qwen3.5-4B-Q4_K_M.gguf --jinja -ngl 99 -c 32768 --port 8080   # agents need 20k+
 
 #    or Ollama: OLLAMA_CONTEXT_LENGTH=32768 OLLAMA_IGPU_ENABLE=1 ollama serve   (upstream :11434)
 

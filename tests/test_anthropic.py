@@ -303,3 +303,11 @@ def test_wrap_up_tool_choice_in_the_form_each_server_honours():
         req = cc_req(hist)
         assert st.restore(req) and st.wrap_up(req, server, anthropic=True)
         assert req["tool_choice"] == want
+
+
+def test_base_url_with_v1_still_works(capsys):
+    up = Upstream(sse_answer("hi"))
+    c = proxy(up, log=True)
+    r = c.post("/v1/v1/messages", json={"model": "q", "stream": True, "messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 200 and "hi" in r.text and len(up.seen) == 1
+    assert "should be just the address" in capsys.readouterr().err

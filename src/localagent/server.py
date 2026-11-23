@@ -288,7 +288,10 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             if sessions.wrap_up(req, kind_now, anthropic=True):
                 fixes.append("verify:wrapup")
         headers = _fwd_headers(request.headers)
-        path = request.url.path
+        path = "/v1/messages"
+        if request.url.path != path and "base_v1" not in warned:
+            warn("base_v1", "Claude Code's ANTHROPIC_BASE_URL ends in /v1; it should be just the address, "
+                 "e.g. http://127.0.0.1:4747 (handled anyway).")
         stats["chats"] += 1
         num = stats["chats"]
         first_out: list[float] = []      # when the first answer token arrived ~ end of prompt reading
@@ -368,6 +371,8 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
 
     routes = [
         Route("/v1/messages", messages, methods=["POST"]),
+        # ANTHROPIC_BASE_URL=http://127.0.0.1:4747/v1 (with /v1) makes Claude Code call this
+        Route("/v1/v1/messages", messages, methods=["POST"]),
         Route("/v1/chat/completions", chat, methods=["POST"]),
         Route("/chat/completions", chat, methods=["POST"]),
         Route("/{path:path}", passthrough, methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),

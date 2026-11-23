@@ -111,3 +111,29 @@ def test_one_kind_of_change_keeps_the_short_report(tmp_path):
             rec("You are an agent. cwd=/b. Rules...", "t2", sse(tool="bash"))]
     out = "\n".join(diagnose(load(write(tmp_path, recs))))
     assert "PROBLEM cache" in out and "changing parts" not in out
+
+
+def test_report_reads_both_apis_and_skips_a_broken_line(tmp_path, capsys):
+    import types
+
+    from localagent.cli import report
+    cc = 'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":64,"cache_read_input_tokens":12977}}}\n\n' \
+         'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Fixed it."}}\n\n'
+    p = tmp_path / "t.jsonl"
+    p.write_text("\n".join([json.dumps(rec("S", "u", sse("Done."))),
+                            json.dumps({"path": "/v1/messages", "total_s": 32.6, "fixes": ["prefix"], "response": cc}),
+                            '{"path": "/v1/messages", "respo']), encoding="utf-8")
+    report(types.SimpleNamespace(trace=str(p)))
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 2 and "'Done.'" in out[0]
+    assert "read=    64 cached= 12977" in out[1] and "'Fixed it.'" in out[1]
+
+
+def test_report_missing_file_says_how_to_record(tmp_path):
+    import types
+
+    import pytest
+    from localagent.cli import report
+    with pytest.raises(SystemExit) as e:
+        report(types.SimpleNamespace(trace=str(tmp_path / "nope.jsonl")))
+    assert "--trace" in str(e.value)
