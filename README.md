@@ -10,6 +10,11 @@ small model's time on a laptop, without changing the agent or the model.
 Claude Code / OpenCode / Hermes / …  ──►  localagent :4747  ──►  llama.cpp / Ollama :8080
 ```
 
+![localagent doctor on a recorded Claude Code session, and the measured time for 15 tasks](docs/demo.svg)
+
+<sub>Real output for the run without the cache fix; bars from the Claude Code table below.
+Redraw with `python docs/make_demo.py TRACE.jsonl`.</sub>
+
 ## Why
 
 Coding agents are built for big cloud models. Run them against a 4B–9B model on a

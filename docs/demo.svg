@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="765" height="628" viewBox="0 0 765 628" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5">
+<rect width="100%" height="100%" rx="10" fill="#0d1117"/>
+<rect x="0.5" y="0.5" width="764" height="414" rx="10" fill="#161b22" stroke="#30363d"/>
+<circle cx="20" cy="17" r="5.5" fill="#ff5f56"/>
+<circle cx="38" cy="17" r="5.5" fill="#ffbd2e"/>
+<circle cx="56" cy="17" r="5.5" fill="#27c93f"/>
+<text x="20" y="54" fill="#8b949e" xml:space="preserve">$ localagent doctor trace.jsonl</text>
+<text x="20" y="72" fill="#c9d1d9" xml:space="preserve">77 requests, 15 sessions, 83.6 min of model time (requests can overlap; one local GPU serves them</text>
+<text x="20" y="90" fill="#c9d1d9" xml:space="preserve">  one at a time).</text>
+<text x="20" y="108" fill="#c9d1d9" xml:space="preserve">Re-reading prompts: 60.0 min (72% of model time).</text>
+<text x="20" y="126" fill="#f0883e" xml:space="preserve">PROBLEM chat template: the model&#x27;s chat template only accepts a system message at the start, and</text>
+<text x="20" y="144" fill="#f0883e" xml:space="preserve">  this app sends more later on (77 request(s)). Without a fix every such request fails.</text>
+<text x="20" y="162" fill="#3fb950" xml:space="preserve">  fix: sysmerge (moves later system messages into the conversation) - already on in this trace</text>
+<text x="20" y="180" fill="#f0883e" xml:space="preserve">PROBLEM cache: the system prompt changed 14 time(s) between requests. First change at char 47 of</text>
+<text x="20" y="198" fill="#f0883e" xml:space="preserve">  6,990 (1% in), so everything after it is re-read: ...&#x27;ng-header: cc_version=2.1.330.30c;</text>
+<text x="20" y="216" fill="#f0883e" xml:space="preserve">  cc_entrypoint=sdk-cli;You are a Claude agent,&#x27;...</text>
+<text x="20" y="234" fill="#8b949e" xml:space="preserve">  (Claude Code&#x27;s billing line for Anthropic&#x27;s servers; it changes every session. Claude Code&#x27;s own</text>
+<text x="20" y="252" fill="#8b949e" xml:space="preserve">    switch: CLAUDE_CODE_ATTRIBUTION_HEADER=0.)</text>
+<text x="20" y="270" fill="#8b949e" xml:space="preserve">  changing parts: billing line (14x), project memory folder (14x)</text>
+<text x="20" y="288" fill="#8b949e" xml:space="preserve">  (Claude Code names the project&#x27;s memory folder in the system prompt, so each project gets its</text>
+<text x="20" y="306" fill="#8b949e" xml:space="preserve">    own prompt and switching projects re-reads it.)</text>
+<text x="20" y="324" fill="#3fb950" xml:space="preserve">  fix: prefix (moves the changing part out of the system prompt)</text>
+<text x="20" y="342" fill="#f0883e" xml:space="preserve">PROBLEM unverified finish: 10 time(s) the model edited files and tried to finish without running</text>
+<text x="20" y="360" fill="#f0883e" xml:space="preserve">  anything since.</text>
+<text x="20" y="378" fill="#3fb950" xml:space="preserve">  fix: verify (asks once to run a check before finishing)</text>
+<text x="20" y="396" fill="#8b949e" xml:space="preserve">fixes active in this trace: sysmerge</text>
+<text x="20" y="452" fill="#c9d1d9" font-weight="bold">15 coding tasks with Claude Code, Qwen3.5-4B, laptop iGPU (lower is better)</text>
+<text x="20" y="483" fill="#c9d1d9">Claude Code -&gt; llama.cpp</text>
+<text x="250" y="483" fill="#f85149">does not run: every request fails</text>
+<text x="20" y="517" fill="#c9d1d9">+ localagent, sysmerge only</text>
+<rect x="250" y="502" width="295" height="22" rx="3" fill="#3fb950" fill-opacity="0.55"/>
+<text x="553" y="517" fill="#c9d1d9">84 min  <tspan fill="#8b949e">15/15 passed (1 run)</tspan></text>
+<text x="20" y="551" fill="#c9d1d9">+ prefix</text>
+<rect x="250" y="536" width="183" height="22" rx="3" fill="#3fb950" fill-opacity="0.9"/>
+<text x="441" y="551" fill="#c9d1d9">52 min  <tspan fill="#8b949e">27/30 passed (2 runs)</tspan></text>
+<text x="20" y="585" fill="#c9d1d9">+ prefix + verify (default)</text>
+<rect x="250" y="570" width="274" height="22" rx="3" fill="#3fb950" fill-opacity="0.9"/>
+<text x="532" y="585" fill="#c9d1d9">78 min  <tspan fill="#8b949e">29/30 passed (2 runs)</tspan></text>
+</svg>
