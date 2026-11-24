@@ -177,6 +177,17 @@ setups were run twice):
 | sysmerge only (`--no-prefix --no-verify`) | 15/15 | 84 min | 15 |
 | + prefix (`--no-verify`) | 13/15, 14/15 | **52, 53 min** | 1 |
 | + prefix + verify (default) | 14/15, 15/15 | 77, 79 min | 1 |
+| *without localagent:* Claude Code's own switches (next point) | 13/15 | 62 min | 1 |
+
+- **Claude Code can do part of this on its own.** Set a Claude model name
+  (`ANTHROPIC_MODEL=claude-sonnet-4-5`) and it doesn't send the late system message, so it works
+  straight against llama.cpp. Add `CLAUDE_CODE_ATTRIBUTION_HEADER=0` and
+  `claude --exclude-dynamic-system-prompt-sections`, and new tasks reuse the cache like with the prefix fix
+  (1 full re-read in both). The cost: with a Claude model name, Claude Code sends a bigger prompt,
+  ~22k tokens per request instead of ~14k. Re-reading took 38 instead of 25–28 min, so the
+  run took 62 min against 52–53 min through localagent without verify, and the largest
+  prompt was 25k of the 32k context. The multi-file task failed in all three runs without verify (this one and
+  both `--no-verify` runs). One run.
 
 - prefix: each task used to start by re-reading ~13k tokens (~3.5 min); now only the first
   task of the run does. That is most of the 84 → 52 min.
