@@ -186,7 +186,29 @@ setups were run twice):
 - **On Ollama, localagent doesn't help Claude Code with this model.** Ollama accepts the late
   system message, so Claude Code works without us, and Ollama can't reuse part of a prompt for
   hybrid models like Qwen3.5, so a new session re-reads everything either way (~210 s in both
-  runs). The prefix fix should still help on non-hybrid models (it did for Gemma 4 with OpenCode).
+  runs). With Gemma 4 it didn't help either, see below.
+
+**Gemma 4 E4B with Claude Code on Ollama** (`gemma4:e4b`, the same 15 tasks, one run each):
+
+| Claude Code → localagent → Ollama | passed | time |
+|---|---|---|
+| fixes off (`--no-prefix --no-verify`) | 12/15 | 83 min |
+| all fixes (default at the time) | 10/15 | 91 min |
+
+- **localagent didn't help here, and the run with fixes scored lower.** Every new task re-read
+  all ~12k tokens (~150 s) in both runs. Gemma uses sliding-window attention, and the
+  server can only restore its cache at a few saved points. With OpenCode's prompt one of them
+  fell inside the shared part (see above); with Claude Code's none did. So the prefix fix gained
+  nothing, and the note it moved was one more block in front of the task: in 3 tasks Gemma
+  answered that note ("I have received the system reminders… ready to assist") and stopped.
+  The run without fixes had none of these.
+- localagent now notices this case: when two new sessions in a row start with a prompt it has
+  sent before and the server still reuses nothing, it stops moving parts (it still drops the
+  billing line) and says so once. Replayed on this run's trace, it stops from the 3rd task on;
+  on both Qwen runs above it never triggers. Not re-measured yet.
+- verify showed no gain with Gemma in this run (one run each, so this is noisy).
+- For Claude Code with Gemma on Ollama, connecting Claude Code to Ollama directly works and
+  is what we'd suggest for now.
 
 To run Claude Code this way:
 
@@ -347,9 +369,9 @@ short list of commands such as python, pytest, ls and grep are pre-approved, see
 ## Status
 
 Early. Works with any OpenAI-compatible chat completions server (streaming and
-non-streaming), and with Anthropic Messages servers for Claude Code (tested on llama.cpp only). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent; llama.cpp
+non-streaming), and with Anthropic Messages servers for Claude Code (tested on llama.cpp and Ollama). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent; llama.cpp
 and Ollama), Gemma 4 E4B (OpenCode 2.3, Ollama), Odysseus (Qwen3.5-4B, Ollama) and Claude Code (Qwen3.5-4B,
-llama.cpp).
+llama.cpp; Gemma 4 E4B, Ollama).
 All measurements so far are from one Windows laptop (Intel iGPU); the tests also pass on
 Linux. macOS is not tested on a real Mac yet. More models, apps and machines (Apple Silicon first) are next.
 

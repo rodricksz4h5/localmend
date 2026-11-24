@@ -57,13 +57,15 @@ def _prepend_note(msg: dict, note: str) -> None:
         msg["content"] = note + ("\n\n" + c if c else "")
 
 
-def stabilize(req: dict, stabilizer) -> bool:
+def stabilize(req: dict, stabilizer, move: bool = True) -> bool:
     """Mutates req: drops the billing line, and moves the parts of the system prompt
     that change between sessions (memory folder, and whatever `stabilizer` learned)
-    into the first user message. Returns True if anything changed."""
+    into the first user message. With move=False only the billing line goes (the
+    server can't reuse its cache across sessions, see prefix.ReuseWatch).
+    Returns True if anything changed."""
     changed = drop_billing_header(req)
     msgs = req.get("messages") or []
-    if not msgs or msgs[0].get("role") != "user":
+    if not move or not msgs or msgs[0].get("role") != "user":
         return changed
     system = req.get("system")
     texts = [system] if isinstance(system, str) else [

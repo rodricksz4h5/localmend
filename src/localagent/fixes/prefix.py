@@ -74,6 +74,48 @@ def _diff_regions(old: str, new: str) -> list[tuple[int, int]]:
     return [(s, e) for s, e in spans if e > s]
 
 
+class ReuseWatch:
+    """Moving parts out of the system prompt only pays if the server can reuse its
+    cache from one session to the next. Sometimes it can't: models with
+    sliding-window attention (Gemma 3/4, gpt-oss) keep only the last few hundred
+    tokens of those layers, so llama.cpp (also inside Ollama) can only go back to a
+    few saved checkpoints. Whether one falls inside the shared part depends on the
+    app's prompt: Gemma 4 E4B on Ollama reused it under OpenCode, but under Claude
+    Code every new session re-read all ~12k tokens, moved or not. There the moved
+    note is just one more block in front of the task, and Gemma sometimes answered
+    the note instead of doing the task.
+
+    So watch new sessions: if MISSES of them in a row sent a system prompt we had
+    already sent before and the server still reused nothing, stop moving."""
+    MISSES = 2
+    MIN_TOKENS = 1024     # tiny prompts say nothing about the cache
+
+    def __init__(self) -> None:
+        self.off = False
+        self._sent: set[str] = set()
+        self._misses = 0
+
+    @staticmethod
+    def signature(req: dict, strip=lambda o: o) -> str:
+        blob = json.dumps([req.get("model"), strip(req.get("system")), strip(req.get("tools"))], sort_keys=True)
+        return hashlib.sha1(blob.encode()).hexdigest()
+
+    def seen(self, sig: str, read: int, reused: int | None) -> bool:
+        """Record one new session's first answer. True when this turns moving off."""
+        if self.off or reused is None:
+            return False
+        repeat = sig in self._sent
+        self._sent.add(sig)
+        if not repeat or read + reused < self.MIN_TOKENS:
+            return False
+        if reused > 0:
+            self._misses = 0
+            return False
+        self._misses += 1
+        self.off = self._misses >= self.MISSES
+        return self.off
+
+
 class PrefixStabilizer:
     def __init__(self, learn: bool = True):
         self.learn = learn

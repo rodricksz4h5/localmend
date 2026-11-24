@@ -132,6 +132,19 @@ def changing_parts(pairs: list[tuple[str, str]]) -> dict[str, tuple[int, str]]:
     return out
 
 
+def no_cross_session_reuse(agent: list[Req]) -> bool:
+    """True if, with the prefix fix on, every new session after the first started
+    with nothing reused (at least two such sessions, big enough prompts)."""
+    seen: set[str] = set()
+    starts = []
+    for r in agent:
+        if r.first_user not in seen:
+            seen.add(r.first_user)
+            starts.append(r)
+    later = [r for r in starts[1:] if "prefix" in r.fixes and r.prompt_n + r.cache_n >= 1024]
+    return len(later) >= 2 and all(r.cache_n == 0 for r in later)
+
+
 def diagnose(reqs: list[Req]) -> list[str]:
     if not reqs:
         return ["No chat requests in this trace."]
@@ -193,6 +206,10 @@ def diagnose(reqs: list[Req]) -> list[str]:
             lines.append("  (Claude Code names the project's memory folder in the system prompt, so each project "
                          "gets its own prompt and switching projects re-reads it.)")
         lines.append(fix("prefix", "moves the changing part out of the system prompt"))
+        if no_cross_session_reuse(agent):
+            lines.append("  (but with prefix on, new sessions still re-read the whole prompt: the server can't reuse "
+                         "its cache from one session to the next here, as seen with sliding-window models such as "
+                         "Gemma 4 on Ollama. Moving gains nothing; localagent now stops moving by itself.)")
     else:
         lines.append("ok cache: system prompt is identical across requests.")
 

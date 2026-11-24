@@ -311,3 +311,70 @@ def test_base_url_with_v1_still_works(capsys):
     r = c.post("/v1/v1/messages", json={"model": "q", "stream": True, "messages": [{"role": "user", "content": "hi"}]})
     assert r.status_code == 200 and "hi" in r.text and len(up.seen) == 1
     assert "should be just the address" in capsys.readouterr().err
+
+
+# ---- servers that can't reuse their cache across sessions (sliding-window models) ----
+
+from localagent.fixes.prefix import ReuseWatch  # noqa: E402
+
+
+def usage_answer(read, reused):
+    ev = [("message_start", {"type": "message_start", "message": {"usage": {
+               "input_tokens": read, "cache_read_input_tokens": reused}}}),
+          ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use"}})]
+    body = "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in ev)
+    return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
+
+
+def sessions(up, n):
+    c = proxy(up)
+    for i in range(n):
+        c.post("/v1/messages", json=cc(f"C--p{i}", f"b{i}", f"task {i}"))
+
+
+def test_no_reuse_across_sessions_stops_moving(capsys):
+    """Gemma 4 on Ollama: every new session re-read ~12k tokens, moved or not."""
+    up = Upstream(*[usage_answer(12000, 0) for _ in range(4)])
+    sessions(up, 4)
+    moved = [s["messages"][0]["content"][0]["text"].startswith("<system-reminder>\nMemory directory") for s in up.seen]
+    assert moved == [True, True, True, False]        # 1st sets the baseline, 2nd and 3rd miss, then off
+    last = up.seen[3]
+    assert "C--p3" in last["system"][-1]["text"]                 # left where Claude Code put it
+    assert not any("cc_version" in b["text"] for b in last["system"])   # billing line still dropped
+    assert last["messages"][0]["content"] == [{"type": "text", "text": "task 3"}]
+    assert capsys.readouterr().err.count("can't reuse its cache") == 1
+
+
+def test_a_server_that_reuses_keeps_moving():
+    """Qwen3.5 on llama.cpp: new sessions reused 10,590 tokens."""
+    up = Upstream(usage_answer(13000, 0), *[usage_answer(2500, 10590) for _ in range(4)])
+    sessions(up, 5)
+    assert all(s["messages"][0]["content"][0]["text"].startswith("<system-reminder>\nMemory directory") for s in up.seen)
+
+
+def test_reuse_watch_rules():
+    w = ReuseWatch()
+    assert not w.seen("a", 12000, 0)           # first time this prompt: says nothing
+    assert not w.seen("b", 12000, 0)           # a different prompt (e.g. a side call): not a repeat
+    assert not w.seen("a", 12000, None)        # server doesn't report reuse: unknown
+    assert not w.seen("a", 300, 0)             # too small to tell
+    assert not w.seen("a", 12000, 0)           # 1st miss
+    assert not w.seen("a", 2000, 10000)        # reused: misses start over
+    assert not w.seen("a", 12000, 0)
+    assert w.seen("a", 12000, 0) and w.off     # 2 in a row
+    assert not w.seen("a", 12000, 0)           # says it once
+
+
+def test_doctor_says_moving_gains_nothing(tmp_path):
+    from localagent.doctor import diagnose, load
+
+    def rec(i, reused):
+        q = cc(f"C--p{i}", f"b{i}", f"task {i}")
+        resp = f'event: message_start\ndata: {{"type":"message_start","message":{{"usage":{{"input_tokens":12000,"cache_read_input_tokens":{reused}}}}}}}\n\n'
+        return {"path": "/v1/messages", "total_s": 150, "fixes": ["prefix"], "request": q, "response": resp}
+
+    p = tmp_path / "t.jsonl"
+    p.write_text("\n".join(json.dumps(rec(i, 0)) for i in range(3)), encoding="utf-8")
+    assert "can't reuse its cache from one session to the next" in "\n".join(diagnose(load(str(p))))
+    p.write_text("\n".join(json.dumps(rec(i, 0 if i == 0 else 10590)) for i in range(3)), encoding="utf-8")
+    assert "can't reuse" not in "\n".join(diagnose(load(str(p))))

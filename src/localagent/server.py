@@ -18,7 +18,7 @@ from starlette.routing import Route
 
 from . import checks, upstream
 from .fixes import anthropic, sidecalls, sysmerge, verify
-from .fixes.prefix import PrefixStabilizer
+from .fixes.prefix import PrefixStabilizer, ReuseWatch
 from .sse import summarize
 from .trace import Trace
 
@@ -57,6 +57,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
     client = httpx.AsyncClient(base_url=upstream.base_url(settings.upstream), timeout=settings.timeout,
                                transport=transport)
     stabilizer = PrefixStabilizer(learn=settings.learn)
+    reuse = ReuseWatch()
     trace = Trace(settings.trace_path)
     sessions = verify.Sessions()
     server_kind: list[str] = []  # detected lazily on the first chat request
@@ -277,9 +278,14 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             return await passthrough(request)
         original = copy.deepcopy(req) if trace.enabled else None
         fixes: list[str] = []
-        if settings.prefix and anthropic.stabilize(req, stabilizer):
+        moving = settings.prefix and not reuse.off
+        if settings.prefix and anthropic.stabilize(req, stabilizer, move=moving):
             fixes.append("prefix")
         presend_merge(req, fixes)
+        # A new session's first request tells whether the server reuses its cache across sessions.
+        new_session = not any(isinstance(m, dict) and m.get("role") == "assistant" for m in req.get("messages") or [])
+        start_sig = (ReuseWatch.signature(req, verify._no_cache_marks)
+                     if moving and new_session and req.get("tools") else None)
         kind_now = await server_type() if settings.verify else upstream.OTHER
         nudged_before = settings.verify and sessions.nudged_before(req)
         armed = settings.verify and not nudged_before and verify.should_arm(req)
@@ -303,6 +309,12 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                         if u else "")
                 print(f"localagent: #{num}  {time.time() - t0:6.1f}s  {read}fixes: {', '.join(fixes) or '-'}",
                       file=sys.stderr, flush=True)
+            if start_sig and status == 200 and u and reuse.seen(
+                    start_sig, u.get("input_tokens", 0), u.get("cache_read_input_tokens")):
+                warn("reuse", "new sessions re-read the whole prompt although it starts the same as before: "
+                     "the server can't reuse its cache from one session to the next here (seen with "
+                     "sliding-window models such as Gemma 4 on Ollama). Moving parts of the system prompt "
+                     "gains nothing, so they stay where Claude Code put them from now on.")
             if trace.enabled:
                 trace.write({"t": t0, "path": path, "fixes": fixes, "armed": armed, "server": kind_now,
                              "total_s": round(time.time() - t0, 2),
