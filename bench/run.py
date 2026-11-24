@@ -85,6 +85,20 @@ def hermes_env(home: Path, base_url: str, model: str, ctx: int) -> dict:
     return env
 
 
+def stop_hermes_gateway() -> None:
+    """`hermes chat` hands the task to a background gateway. When a task times out, only the
+    front process is killed and the gateway keeps working on that task, so it would share the
+    model server with every later task. Stop it (and its code kernels) after each task."""
+    if os.name == "nt":
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ? { $_.CommandLine -like "
+              "'*hermes_cli.main*gateway run*' -or $_.CommandLine -like '*hermes_kernel_runner.py*' } | "
+              "% { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True)
+    else:
+        subprocess.run(["pkill", "-f", "hermes_cli.main.*gateway run|hermes_kernel_runner.py"], capture_output=True)
+    time.sleep(2)
+
+
 CLAUDE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(python:*)", "Bash(python -m pytest:*)",
                 "Bash(pytest:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(find:*)"]
 
@@ -174,6 +188,8 @@ def main() -> None:
         except subprocess.TimeoutExpired:
             rc, events = "timeout", ""
         secs = round(time.time() - t0)
+        if a.harness == "hermes":
+            stop_hermes_gateway()
         (out / f"{task.name}.events.jsonl").write_text(events or "", encoding="utf-8")
         shutil.copy(task / "check_test.py", ws / "test_check.py")
         # Grade with the Python running this script (it has pytest), whatever "python" means on PATH.
