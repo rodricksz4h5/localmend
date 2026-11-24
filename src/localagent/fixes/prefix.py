@@ -94,6 +94,27 @@ class ReuseWatch:
         self.off = False
         self._sent: set[str] = set()
         self._misses = 0
+        self._moved: dict[str, None] = {}   # sessions started with moving (ordered, capped)
+
+    @staticmethod
+    def session_key(req: dict, strip=lambda o: o) -> str:
+        """The session's first message as the app sent it (stays the same all session)."""
+        msgs = req.get("messages") or []
+        blob = json.dumps(strip(msgs[0]) if msgs else None, sort_keys=True, default=str)
+        return hashlib.sha1(blob.encode()).hexdigest()
+
+    def move(self, key: str, new_session: bool) -> bool:
+        """Whether to move parts for this request. A session keeps the layout it
+        started with, so turning off never changes a running session's prompt
+        (that would cost a full re-read and lose verify's place in it)."""
+        if new_session:
+            if self.off:
+                return False
+            self._moved[key] = None
+            if len(self._moved) > 256:
+                self._moved.pop(next(iter(self._moved)))
+            return True
+        return not self.off or key in self._moved
 
     @staticmethod
     def signature(req: dict, strip=lambda o: o) -> str:

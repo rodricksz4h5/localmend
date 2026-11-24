@@ -278,12 +278,12 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             return await passthrough(request)
         original = copy.deepcopy(req) if trace.enabled else None
         fixes: list[str] = []
-        moving = settings.prefix and not reuse.off
+        new_session = not any(isinstance(m, dict) and m.get("role") == "assistant" for m in req.get("messages") or [])
+        moving = settings.prefix and reuse.move(ReuseWatch.session_key(req, verify._no_cache_marks), new_session)
         if settings.prefix and anthropic.stabilize(req, stabilizer, move=moving):
             fixes.append("prefix")
         presend_merge(req, fixes)
         # A new session's first request tells whether the server reuses its cache across sessions.
-        new_session = not any(isinstance(m, dict) and m.get("role") == "assistant" for m in req.get("messages") or [])
         start_sig = (ReuseWatch.signature(req, verify._no_cache_marks)
                      if moving and new_session and req.get("tools") else None)
         kind_now = await server_type() if settings.verify else upstream.OTHER

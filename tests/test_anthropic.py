@@ -378,3 +378,35 @@ def test_doctor_says_moving_gains_nothing(tmp_path):
     assert "can't reuse its cache from one session to the next" in "\n".join(diagnose(load(str(p))))
     p.write_text("\n".join(json.dumps(rec(i, 0 if i == 0 else 10590)) for i in range(3)), encoding="utf-8")
     assert "can't reuse" not in "\n".join(diagnose(load(str(p))))
+
+
+def test_turning_off_never_changes_a_running_session():
+    """Off is decided after a session's first answer; the rest of that session keeps
+    its layout (else one more full re-read, and verify loses its place)."""
+    up = Upstream(*[usage_answer(12000, 0) for _ in range(6)])
+    c = proxy(up)
+    for i in range(3):
+        c.post("/v1/messages", json=cc(f"C--p{i}", f"b{i}", f"task {i}"))
+    # the 3rd session just turned moving off; its next turn keeps the moved layout
+    later = cc("C--p2", "b2", "task 2")
+    later["messages"] += [{"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+                          {"role": "user", "content": [{"type": "text", "text": "go on"}]}]
+    c.post("/v1/messages", json=later)
+    assert up.seen[3]["system"] == up.seen[2]["system"]
+    assert up.seen[3]["messages"][0] == up.seen[2]["messages"][0]
+    # an older session too
+    first = cc("C--p0", "b0", "task 0")
+    first["messages"] += later["messages"][1:]
+    c.post("/v1/messages", json=first)
+    assert up.seen[4]["system"] == up.seen[0]["system"]
+    # a new session starts without moving
+    c.post("/v1/messages", json=cc("C--p9", "b9", "task 9"))
+    assert "C--p9" in up.seen[5]["system"][-1]["text"]
+    assert up.seen[5]["messages"][0]["content"] == [{"type": "text", "text": "task 9"}]
+
+
+def test_session_key_ignores_moving_cache_marks():
+    a = cc("C--p", "b", "t")
+    b = copy.deepcopy(a)
+    b["messages"][0]["content"][0]["cache_control"] = {"type": "ephemeral"}
+    assert ReuseWatch.session_key(a, verify._no_cache_marks) == ReuseWatch.session_key(b, verify._no_cache_marks)
