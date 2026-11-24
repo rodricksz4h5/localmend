@@ -194,19 +194,23 @@ setups were run twice):
 |---|---|---|
 | fixes off (`--no-prefix --no-verify`) | 12/15 | 83 min |
 | all fixes (default at the time) | 10/15 | 91 min |
+| all fixes, with the switch-off below (default now) | 13/15 | 114 min |
 
-- **localagent didn't help here, and the run with fixes scored lower.** Every new task re-read
-  all ~12k tokens (~150 s) in both runs. Gemma uses sliding-window attention, and the
+- **localagent didn't help here; the first run with fixes even scored lower.** Every new task re-read
+  all ~12k tokens (~150 s) in every run. Gemma uses sliding-window attention, and the
   server can only restore its cache at a few saved points. With OpenCode's prompt one of them
   fell inside the shared part (see above); with Claude Code's none did. So the prefix fix gained
   nothing, and the note it moved was one more block in front of the task: in 3 tasks Gemma
   answered that note ("I have received the system reminders… ready to assist") and stopped.
   The run without fixes had none of these.
 - localagent now notices this case: when two new sessions in a row start with a prompt it has
-  sent before and the server still reuses nothing, it stops moving parts (it still drops the
-  billing line) and says so once. Replayed on this run's trace, it stops from the 3rd task on;
-  on both Qwen runs above it never triggers. Not re-measured yet.
-- verify showed no gain with Gemma in this run (one run each, so this is noisy).
+  sent before and the server still reuses nothing, it stops moving parts for new sessions (it
+  still drops the billing line) and says so once. In the re-run it switched off after the 3rd
+  task; the only "ready to help" stop was in task 2, before that. On both Qwen runs above it
+  never triggers.
+- The re-run was slower because the model took more steps (100 requests vs 80; one task alone
+  took 17 min), not from re-reading, which was about the same in all three runs (35–39 min).
+  verify's checks cost ~27 min in both runs with it. With one run each, 12 vs 13 passed is noise.
 - For Claude Code with Gemma on Ollama, connecting Claude Code to Ollama directly works and
   is what we'd suggest for now.
 
