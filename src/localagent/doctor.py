@@ -36,6 +36,8 @@ class Req:
     thought_anyway: int = 0   # reasoning chars returned although the app sent think: false
     rejected_system: bool = False  # the template refused system messages after the start
     claude_code: bool = False      # sent by Claude Code
+    cache_known: bool = False      # the server reported how much it reused (Ollama's OpenAI-style API doesn't)
+    sent_sig: str | None = None    # system prompt + tools as the server got them (traces from 0.2 on)
 
 
 NO_TOOLS = hashlib.sha1(b"[]").hexdigest()[:8]
@@ -77,6 +79,7 @@ def load(path: str) -> list[Req]:
             system=system, first_user=first_user, side=side[0] if side else None,
             unverified_final=held or (verify.should_arm(q) and s.is_final_answer),
             fixes=r.get("fixes") or [], cut=checks.truncation(q, s), server=r.get("server") or "",
+            cache_known="cache_n" in t, sent_sig=r.get("sent_sig"),
             thought_anyway=len(s.reasoning) if q.get("think") is False else 0))
     return out
 
@@ -103,6 +106,7 @@ def _load_anthropic(r: dict, q: dict) -> Req:
         unverified_final=held or (final and verify.should_arm(q)),
         fixes=r.get("fixes") or [], server=r.get("server") or "",
         claude_code="cc_version=" in system or "Claude Code" in system,
+        cache_known="cache_read_input_tokens" in u, sent_sig=r.get("sent_sig"),
         rejected_system="sysmerge" in (r.get("fixes") or []) or (
             (r.get("status") or 200) >= 400 and bool(sysmerge.REJECTED.search(raw))))
 
@@ -135,15 +139,21 @@ def changing_parts(pairs: list[tuple[str, str]]) -> dict[str, tuple[int, str]]:
 
 
 def no_cross_session_reuse(agent: list[Req]) -> bool:
-    """True if, with the prefix fix on, every new session after the first started
-    with nothing reused (at least two such sessions, big enough prompts)."""
+    """True if, with the prefix fix on, new sessions that sent the server the same
+    prompt start as an earlier one still reused nothing (at least two such sessions,
+    big enough prompts). Only counts what the server reported: a missing count is not
+    a zero, and a prompt that changed (e.g. a part not moved) is not the server's fault."""
     seen: set[str] = set()
-    starts = []
+    sent: set[str] = set()
+    later = []
     for r in agent:
-        if r.first_user not in seen:
-            seen.add(r.first_user)
-            starts.append(r)
-    later = [r for r in starts[1:] if "prefix" in r.fixes and r.prompt_n + r.cache_n >= 1024]
+        if r.first_user in seen:
+            continue
+        seen.add(r.first_user)
+        if r.sent_sig in sent and "prefix" in r.fixes and r.cache_known and r.prompt_n + r.cache_n >= 1024:
+            later.append(r)
+        if r.sent_sig:
+            sent.add(r.sent_sig)
     return len(later) >= 2 and all(r.cache_n == 0 for r in later)
 
 

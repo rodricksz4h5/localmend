@@ -368,16 +368,46 @@ def test_reuse_watch_rules():
 def test_doctor_says_moving_gains_nothing(tmp_path):
     from localagent.doctor import diagnose, load
 
-    def rec(i, reused):
+    def rec(i, reused, sig="s1"):
         q = cc(f"C--p{i}", f"b{i}", f"task {i}")
-        resp = f'event: message_start\ndata: {{"type":"message_start","message":{{"usage":{{"input_tokens":12000,"cache_read_input_tokens":{reused}}}}}}}\n\n'
-        return {"path": "/v1/messages", "total_s": 150, "fixes": ["prefix"], "request": q, "response": resp}
+        u = '"input_tokens":12000' + ("" if reused is None else f',"cache_read_input_tokens":{reused}')
+        resp = f'event: message_start\ndata: {{"type":"message_start","message":{{"usage":{{{u}}}}}}}\n\n'
+        return {"path": "/v1/messages", "total_s": 150, "fixes": ["prefix"], "request": q, "response": resp,
+                **({"sent_sig": sig} if sig else {})}
 
+    def says(recs):
+        p = tmp_path / "t.jsonl"
+        p.write_text("\n".join(json.dumps(r) for r in recs), encoding="utf-8")
+        return "can't reuse its cache from one session to the next" in "\n".join(diagnose(load(str(p))))
+
+    assert says([rec(i, 0) for i in range(3)])
+    assert not says([rec(i, 0 if i == 0 else 10590) for i in range(3)])   # it did reuse
+    assert not says([rec(i, None) for i in range(3)])                     # count not reported
+    assert not says([rec(i, 0, sig=f"s{i}") for i in range(3)])           # prompt start changed
+    assert not says([rec(i, 0, sig=None) for i in range(3)])              # old trace: can't tell
+
+
+def test_doctor_ignores_an_unreported_cache_count(tmp_path):
+    """Ollama's OpenAI-style API reports no reused-token count; that is not a zero."""
+    from localagent.doctor import load
+    resp = 'data: {"choices":[],"timings":{"prompt_n":12000,"prompt_ms":90000,"predicted_n":5,"predicted_ms":400}}\n\n'
+    q = {"model": "m", "messages": [{"role": "system", "content": "S"}, {"role": "user", "content": "u"}]}
     p = tmp_path / "t.jsonl"
-    p.write_text("\n".join(json.dumps(rec(i, 0)) for i in range(3)), encoding="utf-8")
-    assert "can't reuse its cache from one session to the next" in "\n".join(diagnose(load(str(p))))
-    p.write_text("\n".join(json.dumps(rec(i, 0 if i == 0 else 10590)) for i in range(3)), encoding="utf-8")
-    assert "can't reuse" not in "\n".join(diagnose(load(str(p))))
+    p.write_text(json.dumps({"path": "/v1/chat/completions", "total_s": 90, "request": q, "response": resp}),
+                 encoding="utf-8")
+    assert not load(str(p))[0].cache_known
+
+
+def test_trace_records_the_prompt_start_the_server_got(tmp_path):
+    """Two projects: different memory folders as Claude Code sent them, the same prompt start after moving."""
+    p = tmp_path / "t.jsonl"
+    up = Upstream(*[usage_answer(12000, 0) for _ in range(2)])
+    c = TestClient(build_app(Settings(upstream="http://up", trace_path=str(p)), transport=httpx.MockTransport(up)))
+    c.post("/v1/messages", json=cc("C--p0", "b0", "task 0"))
+    c.post("/v1/messages", json=cc("C--p1", "b1", "task 1"))
+    recs = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
+    assert recs[0]["request"]["system"] != recs[1]["request"]["system"]
+    assert recs[0]["sent_sig"] == recs[1]["sent_sig"]
 
 
 def test_turning_off_never_changes_a_running_session():

@@ -284,8 +284,8 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             fixes.append("prefix")
         presend_merge(req, fixes)
         # A new session's first request tells whether the server reuses its cache across sessions.
-        start_sig = (ReuseWatch.signature(req, verify._no_cache_marks)
-                     if moving and new_session and req.get("tools") else None)
+        sent_sig = ReuseWatch.signature(req, verify._no_cache_marks)   # the prompt start as the server sees it
+        start_sig = sent_sig if moving and new_session and req.get("tools") else None
         kind_now = await server_type() if settings.verify else upstream.OTHER
         nudged_before = settings.verify and sessions.nudged_before(req)
         armed = settings.verify and not nudged_before and verify.should_arm(req)
@@ -319,7 +319,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                 trace.write({"t": t0, "path": path, "fixes": fixes, "armed": armed, "server": kind_now,
                              "total_s": round(time.time() - t0, 2),
                              "prefill_s": round(first_out[0], 2) if first_out else None,
-                             "status": status, "request": original,
+                             "status": status, "request": original, "sent_sig": sent_sig[:12],
                              "response": body.decode("utf-8", "replace"), **(extra or {})})
 
         def stream_back(r: httpx.Response, extra: dict | None = None) -> StreamingResponse:
