@@ -3,7 +3,7 @@
 **Make coding agents work on your own hardware: diagnose, fix, measure.**
 
 A local proxy between your coding agent (Claude Code, OpenCode, Hermes, …) and your local model
-server (llama.cpp, Ollama, vLLM). It finds and fixes the ways agent harnesses waste a
+server (llama.cpp or Ollama). It finds and fixes the ways agent harnesses waste a
 small model's time on a laptop, without changing the agent or the model.
 
 ```
@@ -18,7 +18,7 @@ Redraw with `python docs/make_demo.py TRACE.jsonl`.</sub>
 ## Why
 
 Coding agents are built for big cloud models. Run them against a 4B–9B model on a
-laptop and three things go wrong. None of them are the model being too dumb:
+laptop and three things go wrong that a proxy can fix without touching the agent or the model:
 
 1. **The prompt cache never hits.** Agents put the date, working directory or a file
    list inside their system prompt. On a local server, a changed prefix means
@@ -39,7 +39,7 @@ laptop and three things go wrong. None of them are the model being too dumb:
 | **verify** fix | If the model edited files, ran nothing since, and is about to give its final answer, the answer is held and the model is asked once to run one quick check. A few turns later it is asked to wrap up. The agent never sees any of this, and the server's prompt cache stays valid throughout. | failures 3 → 0 on OpenCode 2.3 |
 | **sidecalls** fix | Recognised side requests (title generation, memory extraction) get thinking off; titles also get a short output cap. Agent turns are never touched. | title: 100–800 s → ~10 s |
 | **think-flag** fix | If the app asks for no thinking with `think: false`, which Ollama's OpenAI-style endpoint silently ignores, the server's own switch is sent instead. Only acts on an explicit `false`. | Odysseus chat: 2.7x less waiting |
-| **sysmerge** fix | Many chat templates (Qwen3.x and others) accept one system message, first, and fail the request otherwise ("System message must be at the beginning"). Claude Code, Codex and others send more later on. When the server rejects a request for this, the later system messages are moved into the conversation at the same spot and the request is retried; from then on this is done up front for that model. | Claude Code + Qwen3.5: every request fails → works |
+| **sysmerge** fix | Many chat templates (Qwen3.x and others) accept one system message, first, and fail the request otherwise ("System message must be at the beginning"). Claude Code and some other apps send more later on. When the server rejects a request for this, the later system messages are moved into the conversation at the same spot and the request is retried; from then on this is done up front for that model. | Claude Code + Qwen3.5: every request fails → works |
 
 Every fix is on by default and can be switched off (`--no-prefix`, `--no-verify`, `--no-sidecalls`, `--no-think-flag`,
 `--no-sysmerge`). `--observe` turns them all off except sysmerge, which only acts on requests the server
