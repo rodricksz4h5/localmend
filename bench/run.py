@@ -117,6 +117,7 @@ def main() -> None:
     p.add_argument("--harness", choices=["opencode", "hermes", "claude"], default="opencode")
     p.add_argument("--claude", default="claude", help="path to the claude binary")
     p.add_argument("--env", action="append", default=[], help="extra KEY=VALUE for the agent's environment")
+    p.add_argument("--claude-arg", action="append", default=[], help="extra argument for claude, e.g. --exclude-dynamic-system-prompt-sections")
     p.add_argument("--opencode", default="opencode", help="path to the opencode binary")
     p.add_argument("--hermes", default="hermes", help="hermes command, e.g. 'python -m hermes_cli.main'")
     p.add_argument("--ctx", type=int, default=20480)
@@ -163,7 +164,7 @@ def main() -> None:
                        "--dir", str(ws), prompt]
             elif a.harness == "claude":
                 cmd = [a.claude, "-p", prompt, "--output-format", "stream-json", "--verbose", "--max-turns", "40",
-                       "--permission-mode", "acceptEdits", "--allowedTools", *CLAUDE_TOOLS]
+                       "--permission-mode", "acceptEdits", *a.claude_arg, "--allowedTools", *CLAUDE_TOOLS]
             else:
                 cmd = [*shlex.split(a.hermes, posix=os.name != "nt"), "chat", "-q", prompt, "--yolo", "--format", "stream-json"]
             # Some harnesses (OpenCode 2.x) take the project dir from $PWD, not the process cwd.
