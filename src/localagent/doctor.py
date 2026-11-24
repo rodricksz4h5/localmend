@@ -35,6 +35,7 @@ class Req:
     server: str = ""
     thought_anyway: int = 0   # reasoning chars returned although the app sent think: false
     rejected_system: bool = False  # the template refused system messages after the start
+    claude_code: bool = False      # sent by Claude Code
 
 
 NO_TOOLS = hashlib.sha1(b"[]").hexdigest()[:8]
@@ -101,6 +102,7 @@ def _load_anthropic(r: dict, q: dict) -> Req:
         system=system, first_user=first_user, side=None,
         unverified_final=held or (final and verify.should_arm(q)),
         fixes=r.get("fixes") or [], server=r.get("server") or "",
+        claude_code="cc_version=" in system or "Claude Code" in system,
         rejected_system="sysmerge" in (r.get("fixes") or []) or (
             (r.get("status") or 200) >= 400 and bool(sysmerge.REJECTED.search(raw))))
 
@@ -176,6 +178,11 @@ def diagnose(reqs: list[Req]) -> list[str]:
                      f"and this app sends more later on ({len(rejected)} request(s)). Without a fix every such "
                      f"request fails.")
         lines.append(fix("sysmerge", "moves later system messages into the conversation"))
+        if any(r.claude_code for r in rejected):
+            lines.append("  (Claude Code's own way round it: it sends these later system messages only for model "
+                         "names it doesn't know, so ANTHROPIC_MODEL=claude-sonnet-4-5 also works. Its system "
+                         "prompt is then bigger: ~22k instead of ~13k tokens in our test, so each new session "
+                         "reads longer and less of the context is left for the work.)")
 
     # Cache breaks: same tool set, system prompt differs between consecutive agent requests.
     breaks = []
@@ -206,6 +213,10 @@ def diagnose(reqs: list[Req]) -> list[str]:
             lines.append("  (Claude Code names the project's memory folder in the system prompt, so each project "
                          "gets its own prompt and switching projects re-reads it.)")
         lines.append(fix("prefix", "moves the changing part out of the system prompt"))
+        if any(r.claude_code for r in agent):
+            lines.append("  (Claude Code's own switches do the same without localagent: "
+                         "CLAUDE_CODE_ATTRIBUTION_HEADER=0 and `claude --exclude-dynamic-system-prompt-sections`, "
+                         "which moves the working folder, environment and memory folder into the first message.)")
         if no_cross_session_reuse(agent):
             lines.append("  (but with prefix on, new sessions still re-read the whole prompt: the server can't reuse "
                          "its cache from one session to the next here, as seen with sliding-window models such as "

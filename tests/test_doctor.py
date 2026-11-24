@@ -87,6 +87,8 @@ def test_claude_code_trace(tmp_path):
     out = "\n".join(diagnose(load(str(p))))
     assert "2 sessions" in out and "PROBLEM chat template" in out and "PROBLEM cache" in out
     assert "CLAUDE_CODE_ATTRIBUTION_HEADER" in out and "Re-reading prompts" in out
+    # Claude Code's own free route is named too, so nobody needs localagent where it isn't needed
+    assert "ANTHROPIC_MODEL=claude-sonnet-4-5" in out and "--exclude-dynamic-system-prompt-sections" in out
 
 
 def test_claude_code_names_every_changing_part(tmp_path):
@@ -111,6 +113,7 @@ def test_one_kind_of_change_keeps_the_short_report(tmp_path):
             rec("You are an agent. cwd=/b. Rules...", "t2", sse(tool="bash"))]
     out = "\n".join(diagnose(load(write(tmp_path, recs))))
     assert "PROBLEM cache" in out and "changing parts" not in out
+    assert "exclude-dynamic" not in out          # Claude Code advice only for Claude Code
 
 
 def test_report_reads_both_apis_and_skips_a_broken_line(tmp_path, capsys):

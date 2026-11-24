@@ -157,8 +157,10 @@ Anthropic's Messages API, which llama.cpp and Ollama now serve directly, so loca
 - Claude Code sends its environment block (cwd, OS) as a system message after your first
   message. Qwen3.5's template refuses that, so nothing works. This is reported for many apps
   and servers ([llama.cpp #27107](https://github.com/ggml-org/llama.cpp/issues/27107),
-  [#27367](https://github.com/ggml-org/llama.cpp/issues/27367), Kilo Code, Cherry Studio, vLLM…);
-  the usual workaround is a hand-patched template file.
+  [#27367](https://github.com/ggml-org/llama.cpp/issues/27367), Kilo Code, Cherry Studio, vLLM…).
+  llama.cpp closed [#20733](https://github.com/ggml-org/llama.cpp/issues/20733) and #27367 as
+  "not planned", so the usual workaround is a hand-patched template file
+  ([one collection of them](https://huggingface.co/froggeric/Qwen-Fixed-Chat-Templates) has ~1.9k likes).
 - Its system prompt starts with a billing line for Anthropic's servers whose value changes every
   session, so each new session re-read all ~13k tokens. localagent drops that line (Claude
   Code's own switch for it is `CLAUDE_CODE_ATTRIBUTION_HEADER=0`). Within a session, Claude Code
