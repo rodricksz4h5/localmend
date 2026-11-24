@@ -43,13 +43,19 @@ def truncation_message(est: int, seen: int, server: str) -> str:
             f"The server is cutting the prompt, so the model loses the agent's instructions and tools. {fix}")
 
 
-IGPU_MESSAGE = ("PROBLEM gpu: Ollama is running this model on the CPU only. On Intel/AMD integrated GPUs "
-                "Ollama skips the GPU unless you set OLLAMA_IGPU_ENABLE=1 and restart it "
-                "(check with `ollama ps`: PROCESSOR should not say 100% CPU).")
-MAC_GPU_MESSAGE = ("PROBLEM gpu: Ollama is running this model on the CPU only (check with `ollama ps`). On Apple "
-                   "Silicon Ollama uses the GPU by itself, so this usually means the model plus its context doesn't "
-                   "fit in the memory macOS gives the GPU: try a smaller model, quantization or context. On Intel "
-                   "Macs Ollama runs on the CPU only.")
+IGPU_ADVICE = ("On Intel/AMD integrated GPUs Ollama skips the GPU unless you set OLLAMA_IGPU_ENABLE=1 and "
+               "restart it (check with `ollama ps`: PROCESSOR should not say 100% CPU).")
+MAC_ADVICE = ("On Apple Silicon Ollama uses the GPU by itself, so this usually means the model plus its context "
+              "doesn't fit in the memory macOS gives the GPU: try a smaller model, quantization or context. On "
+              "Intel Macs Ollama runs on the CPU only.")
+IGPU_MESSAGE = "PROBLEM gpu: Ollama is running this model on the CPU only. " + IGPU_ADVICE
+MAC_GPU_MESSAGE = "PROBLEM gpu: Ollama is running this model on the CPU only (check with `ollama ps`). " + MAC_ADVICE
+
+
+def gpu_advice(platform: str | None = None) -> str:
+    """What to do about Ollama running on the CPU only, for the machine localagent runs on."""
+    import sys
+    return MAC_ADVICE if (platform or sys.platform) == "darwin" else IGPU_ADVICE
 
 
 def gpu_message(platform: str | None = None) -> str:

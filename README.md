@@ -34,6 +34,7 @@ laptop and three things go wrong that a proxy can fix without touching the agent
 
 | | What | Measured effect |
 |---|---|---|
+| **check** | `localagent check` tests your model server the way an agent will use it, in about a minute: context size, prompt reading speed, cache reuse, chat template, thinking switch, GPU. Each problem comes with what to do. | — |
 | **doctor** | `localagent doctor trace.jsonl` reads a recorded session and tells you which of these problems your agent has, where in the prompt the cache breaks, and how much time each one cost. | — |
 | **prefix** fix | Moves the changing parts of the system prompt (date, cwd, env block) into the first user message, so the prefix is byte-identical across sessions. Known patterns plus automatic learning of the volatile region. | new session's first request: 167 s → 6.6 s |
 | **verify** fix | If the model edited files, ran nothing since, and is about to give its final answer, the answer is held and the model is asked once to run one quick check. A few turns later it is asked to wrap up. The agent never sees any of this, and the server's prompt cache stays valid throughout. | failures 3 → 0 on OpenCode 2.3 |
@@ -197,9 +198,11 @@ setups were run twice):
   code and broke it. It adds about 25 min per 15 tasks (~1.7 min per task). If you'd rather
   have speed, use `--no-verify`.
 - **On Ollama, localagent doesn't help Claude Code with this model.** Ollama accepts the late
-  system message, so Claude Code works without us, and Ollama can't reuse part of a prompt for
-  hybrid models like Qwen3.5, so a new session re-reads everything either way (~210 s in both
-  runs). With Gemma 4 it didn't help either, see below.
+  system message, so Claude Code works without us, and in these runs Ollama reused nothing of
+  Claude Code's prompt from one session to the next with this hybrid model, so a new session
+  re-read everything either way (~210 s in both runs). (Ollama 0.40 can reuse part of a prompt
+  for Qwen3.5, as `localagent check` shows on a short one, but only back to a few saved points.)
+  With Gemma 4 it didn't help either, see below.
 
 **Gemma 4 E4B with Claude Code on Ollama** (`gemma4:e4b`, the same 15 tasks, one run each):
 
@@ -267,6 +270,7 @@ llama-server -m Qwen3.5-4B-Q4_K_M.gguf --jinja -ngl 99 -c 32768 --port 8080   # 
 
 # 2. the proxy (uv brings its own Python if yours is older than 3.10)
 uv tool install git+https://github.com/<owner>/localagent      # or: pipx install git+...
+localagent check --upstream http://127.0.0.1:8080     # a minute: is the server set up for agents?
 localagent serve --upstream http://127.0.0.1:8080
 
 # 3. point your agent's OpenAI-compatible provider at http://127.0.0.1:4747/v1
@@ -292,10 +296,32 @@ which fixes fired (`--quiet` turns this off).
 
 ### Diagnose your own setup
 
+First the server on its own, about a minute, no agent needed:
+
+```bash
+localagent check --upstream http://127.0.0.1:11434      # Ollama; llama.cpp is the default :8080
+```
+
+```
+ok server: ollama at http://127.0.0.1:11434, model qwen3.5:4b
+PROBLEM context: 4,096 tokens. Coding agents send 10-22k tokens per request before any work, ...
+  do: set OLLAMA_CONTEXT_LENGTH=32768 and restart Ollama (or raise it in the app's Settings)
+ok speed: reads 39 prompt tokens/s, so an agent's ~14k-token prompt takes ~355 s to read whenever the cache misses.
+ok cache: a second prompt with the same start skipped the shared part (reused 1,325 of 1,837 tokens, ...
+PROBLEM gpu: Ollama runs this model on the CPU only, which is several times slower.
+  do: On Intel/AMD integrated GPUs Ollama skips the GPU unless you set OLLAMA_IGPU_ENABLE=1 and restart it ...
+ok chat template: accepts a system message after the start.
+PROBLEM thinking: the app's `think: false` is ignored, so the model thinks anyway (19 s for a one-number answer). ...
+  do: run your app through `localagent serve`, which sends the server's own no-thinking switch.
+```
+
+(Real output on the test laptop, with Ollama left at its defaults.) Then what your agent
+actually does with it:
+
 ```bash
 localagent serve --observe          # all fixes off, records localagent-trace.jsonl
-# ... use your agent normally for a few tasks ...
-localagent doctor localagent-trace.jsonl
+# ... use your agent normally for a few tasks, then stop with Ctrl+C: the report prints ...
+localagent doctor localagent-trace.jsonl   # the same report again, any time
 ```
 
 ```

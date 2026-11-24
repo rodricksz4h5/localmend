@@ -1,4 +1,4 @@
-"""Command line: `localagent serve`, `localagent doctor` and `localagent report`."""
+"""Command line: `localagent check`, `serve`, `doctor` and `report`."""
 from __future__ import annotations
 
 import argparse
@@ -52,7 +52,38 @@ def serve(a) -> None:
     # On localhost, only accept requests addressed to localhost (blocks DNS rebinding
     # from web pages). With --host 0.0.0.0 the user chose to be reachable by any name.
     hosts = LOOPBACK_HOSTS if a.host in ("127.0.0.1", "localhost", "::1") else None
-    uvicorn.run(build_app(s, allowed_hosts=hosts), host=a.host, port=a.port, log_level="warning")
+    try:
+        uvicorn.run(build_app(s, allowed_hosts=hosts), host=a.host, port=a.port, log_level="warning")
+    except KeyboardInterrupt:       # normally uvicorn handles Ctrl+C itself and returns
+        pass
+    _report_on_exit(s.trace_path)
+
+
+def _report_on_exit(trace_path: str | None) -> None:
+    """After Ctrl+C: what the recorded session shows, so nobody has to know about `doctor`."""
+    import os
+    if not trace_path or not os.path.exists(trace_path):
+        return
+    from .doctor import diagnose, load
+    reqs = load(trace_path)
+    if not reqs:
+        return
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    print(f"\nlocalagent doctor {trace_path}\n")
+    for line in diagnose(reqs):
+        print(line)
+
+
+def check(a) -> None:
+    from .check import run
+    from .upstream import base_url
+
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    print(f"localagent check: testing {base_url(a.upstream)} the way a coding agent uses it (about a minute)\n")
+    problems = run(a.upstream, a.model, say=lambda t: print(t, flush=True))
+    sys.exit(1 if problems else 0)
 
 
 def report(a) -> None:
@@ -106,6 +137,11 @@ def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="localagent")
     p.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     sub = p.add_subparsers(dest="cmd", required=True)
+    cp = sub.add_parser("check", help="test your model server the way a coding agent uses it (about a minute)")
+    cp.add_argument("--upstream", default="http://127.0.0.1:8080",
+                    help="your model server, e.g. Ollama http://127.0.0.1:11434 (default %(default)s)")
+    cp.add_argument("--model", help="model to test (Ollama: default the loaded or first installed one)")
+    cp.set_defaults(fn=check)
     sp = sub.add_parser("serve", help="run the proxy")
     sp.add_argument("--upstream", default="http://127.0.0.1:8080",
                     help="your model server: llama.cpp, Ollama (:11434), vLLM, LM Studio... (default %(default)s)")
