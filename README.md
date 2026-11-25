@@ -80,17 +80,19 @@ What this means:
 
 One run per configuration; laptop timings vary from run to run.
 
-**Hermes Agent** (3 tasks, 64k context). Hermes already verifies its own edits and keeps its
-prompt stable *within* a session, so `doctor` only flags the cache: each new session puts the
-workspace (path, git status) and cwd into the system prompt, and the server re-reads ~11.6k
-tokens, ~3.3 min of a 6–7 min task. With the prefix fix:
+**Hermes Agent** (the same 15 tasks, 64k context). Hermes already checks its own edits and
+keeps its prompt stable *within* a session, so `doctor` mainly flags the cache: each new
+session puts the workspace (path, git status) into the system prompt, and the server re-reads
+the whole ~11.6k-token prompt, 2.5–4 min every time. With the prefix fix:
 
-| | passed | first request of a new session | total |
-|---|---|---|---|
-| Hermes → llama.cpp | 3/3 | ~200 s | 20 min |
-| Hermes → localagent | 3/3 | **~14 s** | **13 min** |
+| | passed | median per task | total | spent re-reading the prompt |
+|---|---|---|---|---|
+| Hermes → llama.cpp | 15/15 | 7.0 min | 140 min | 47 min (15 full re-reads) |
+| Hermes → localagent (default) | 15/15 | **5.8 min** | **96 min** | **4 min** (1, the very first) |
 
-Verify never fired on Hermes. That is the point of `doctor`: measure first, fix only what's broken.
+31% less time, same results. Verify asked for a check twice; every task passed either way.
+One run per configuration; the llama.cpp run was split over two sessions (a laptop crash in
+between), and single tasks vary a lot (one took 6 min in one run and 23 in the other).
 
 **Ollama** (OpenCode 2.3, same model as `qwen3.5:4b`, Ollama 0.40, iGPU on, 20k context)
 
