@@ -6,7 +6,7 @@ and a hidden pytest file (never visible to the agent) grades the result.
     python bench/run.py --label base --base-url http://127.0.0.1:8080/v1 --model qwen
     python bench/run.py --label fixed --base-url http://127.0.0.1:4747/v1 --model qwen
 
-Harnesses: OpenCode (`opencode run`), Hermes (`hermes chat -q`) and Claude Code
+Harnesses: OpenCode (`opencode run`), Hermes (`hermes chat -q`), Aider (`aider --message`) and Claude Code
 (`claude -p`, Anthropic Messages API; --base-url is the server root). Each run
 gets its own config and data dirs, so your own setup is never touched.
 Hermes needs a server context of at least 64K (its own minimum).
@@ -125,6 +125,17 @@ def stop_hermes_gateway() -> None:
     time.sleep(2)
 
 
+def aider_env(home: Path, base_url: str) -> dict:
+    """Aider through an OpenAI-compatible server, with its own home dir (it keeps
+    caches and settings there)."""
+    (home / "userhome").mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env.update({"OPENAI_API_BASE": base_url, "OPENAI_API_KEY": "local",
+                "HOME": str(home / "userhome"), "USERPROFILE": str(home / "userhome"),
+                "PYTHONIOENCODING": "utf-8"})
+    return env
+
+
 CLAUDE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(python:*)", "Bash(python -m pytest:*)",
                 "Bash(pytest:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(find:*)"]
 
@@ -154,11 +165,12 @@ def main() -> None:
     p.add_argument("--label", required=True)
     p.add_argument("--base-url", required=True, help="OpenAI-compatible base URL, e.g. http://127.0.0.1:4747/v1")
     p.add_argument("--model", required=True)
-    p.add_argument("--harness", choices=["opencode", "hermes", "claude"], default="opencode")
+    p.add_argument("--harness", choices=["opencode", "hermes", "claude", "aider"], default="opencode")
     p.add_argument("--claude", default="claude", help="path to the claude binary")
     p.add_argument("--env", action="append", default=[], help="extra KEY=VALUE for the agent's environment")
     p.add_argument("--claude-arg", action="append", default=[], help="extra argument for claude, e.g. --exclude-dynamic-system-prompt-sections")
     p.add_argument("--opencode", default="opencode", help="path to the opencode binary")
+    p.add_argument("--aider", default="aider", help="aider command")
     p.add_argument("--hermes", default="hermes", help="hermes command, e.g. 'python -m hermes_cli.main'")
     p.add_argument("--ctx", type=int, default=20480)
     p.add_argument("--timeout", type=int, default=1800, help="seconds per task")
@@ -175,6 +187,8 @@ def main() -> None:
         env = opencode_env(out / "_opencode_home", a.base_url, a.model, a.ctx)
     elif a.harness == "claude":
         env = claude_env(out / "_claude_home", a.base_url, a.model)
+    elif a.harness == "aider":
+        env = aider_env(out / "_aider_home", a.base_url)
     else:
         env = hermes_env(out / "_hermes_home", a.base_url, a.model, a.ctx)
     env.update(kv.split("=", 1) for kv in a.env)
@@ -210,6 +224,13 @@ def main() -> None:
             elif a.harness == "claude":
                 cmd = [a.claude, "-p", prompt, "--output-format", "stream-json", "--verbose", "--max-turns", "40",
                        "--permission-mode", "acceptEdits", *a.claude_arg, "--allowedTools", *CLAUDE_TOOLS]
+            elif a.harness == "aider":
+                # one message, all prompts answered yes (add files, run suggested commands);
+                # no commits, so `git diff` still shows the agent's work
+                cmd = [*shlex.split(a.aider, posix=os.name != "nt"), "--model", f"openai/{a.model}",
+                       "--message", prompt, "--yes-always", "--no-auto-commits", "--no-analytics",
+                       "--no-check-update", "--no-show-model-warnings", "--no-pretty", "--no-fancy-input",
+                       "--no-detect-urls", "--no-gitignore"]
             else:
                 cmd = [*shlex.split(a.hermes, posix=os.name != "nt"), "chat", "-q", prompt, "--yolo", "--format", "stream-json"]
             # Some harnesses (OpenCode 2.x) take the project dir from $PWD, not the process cwd.
