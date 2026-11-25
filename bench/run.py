@@ -102,6 +102,15 @@ def clear(path: Path) -> None:
         pass
 
 
+def alive(url: str) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url, timeout=30) as r:
+            return r.status == 200
+    except OSError:
+        return False
+
+
 def stop_hermes_gateway() -> None:
     """`hermes chat` hands the task to a background gateway. When a task times out, only the
     front process is killed and the gateway keeps working on that task, so it would share the
@@ -153,6 +162,8 @@ def main() -> None:
     p.add_argument("--hermes", default="hermes", help="hermes command, e.g. 'python -m hermes_cli.main'")
     p.add_argument("--ctx", type=int, default=20480)
     p.add_argument("--timeout", type=int, default=1800, help="seconds per task")
+    p.add_argument("--health", help="model server URL to check before each task, e.g. http://127.0.0.1:8081/health; "
+                                    "stop if it is down instead of failing every task")
     p.add_argument("--out", default=str(HERE / "results"))
     p.add_argument("tasks", nargs="*", help="task names (default: all)")
     a = p.parse_args()
@@ -175,6 +186,9 @@ def main() -> None:
     for task in sorted((HERE / "tasks").iterdir()):
         if not task.is_dir() or (a.tasks and task.name not in a.tasks):
             continue
+        if a.health and not alive(a.health):
+            raise SystemExit(f"model server not answering at {a.health}; stopped before {task.name} "
+                             "(results so far are above)")
         ws = out / task.name
         clear(ws)
         if ws.exists():
