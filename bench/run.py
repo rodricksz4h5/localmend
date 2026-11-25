@@ -93,8 +93,11 @@ def clear(path: Path) -> None:
     def retry(fn, p, _exc):
         os.chmod(p, stat.S_IWRITE)
         fn(p)
+    # The \\?\ form also deletes files with reserved Windows names, e.g. a `nul` an agent
+    # created with `> nul` in a Unix shell.
+    target = "\\\\?\\" + str(path.resolve()) if os.name == "nt" else path
     try:
-        shutil.rmtree(path, onerror=retry)
+        shutil.rmtree(target, onerror=retry)
     except OSError:
         pass
 
