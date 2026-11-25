@@ -85,6 +85,20 @@ def hermes_env(home: Path, base_url: str, model: str, ctx: int) -> dict:
     return env
 
 
+def clear(path: Path) -> None:
+    """Delete a previous run's workspace. Git marks its object files read-only, which
+    Windows refuses to delete, so make them writable first."""
+    import stat
+
+    def retry(fn, p, _exc):
+        os.chmod(p, stat.S_IWRITE)
+        fn(p)
+    try:
+        shutil.rmtree(path, onerror=retry)
+    except OSError:
+        pass
+
+
 def stop_hermes_gateway() -> None:
     """`hermes chat` hands the task to a background gateway. When a task times out, only the
     front process is killed and the gateway keeps working on that task, so it would share the
@@ -159,7 +173,7 @@ def main() -> None:
         if not task.is_dir() or (a.tasks and task.name not in a.tasks):
             continue
         ws = out / task.name
-        shutil.rmtree(ws, ignore_errors=True)
+        clear(ws)
         if ws.exists():
             raise SystemExit(f"can't clear {ws} (a file in it is still open, e.g. by a killed agent); "
                              "close that process or use a new --label")
