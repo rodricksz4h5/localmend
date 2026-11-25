@@ -22,6 +22,10 @@ SIDE_CALLS = [
     # Odysseus: extracts facts about the user after each exchange. Its answer is a
     # JSON list that can be long, so only thinking is turned off.
     ("memory", re.compile(r"\byou are a memory extraction assistant\b", re.I), None),
+    # Aider (on by default): a commit message after every edit. With thinking on, a small
+    # model can think for many minutes about one line; Aider then times out and retries.
+    ("commit", re.compile(r"\bgenerates? concise,? one-line git commit messages?\b"
+                          r"|^\s*generate a (short|brief|concise|one-line)[^.\n]{0,40}\bcommit message\b", re.I), 100),
 ]
 
 

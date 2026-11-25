@@ -171,6 +171,8 @@ def main() -> None:
     p.add_argument("--claude-arg", action="append", default=[], help="extra argument for claude, e.g. --exclude-dynamic-system-prompt-sections")
     p.add_argument("--opencode", default="opencode", help="path to the opencode binary")
     p.add_argument("--aider", default="aider", help="aider command")
+    p.add_argument("--aider-commits", action="store_true",
+                   help="let Aider commit its edits as it does by default (it then asks the model for commit messages)")
     p.add_argument("--hermes", default="hermes", help="hermes command, e.g. 'python -m hermes_cli.main'")
     p.add_argument("--ctx", type=int, default=20480)
     p.add_argument("--timeout", type=int, default=1800, help="seconds per task")
@@ -226,9 +228,9 @@ def main() -> None:
                        "--permission-mode", "acceptEdits", *a.claude_arg, "--allowedTools", *CLAUDE_TOOLS]
             elif a.harness == "aider":
                 # one message, all prompts answered yes (add files, run suggested commands);
-                # no commits, so `git diff` still shows the agent's work
+                # no commits (unless --aider-commits), so `git diff` still shows the agent's work
                 cmd = [*shlex.split(a.aider, posix=os.name != "nt"), "--model", f"openai/{a.model}",
-                       "--message", prompt, "--yes-always", "--no-auto-commits", "--no-analytics",
+                       "--message", prompt, "--yes-always", *([] if a.aider_commits else ["--no-auto-commits"]), "--no-analytics",
                        "--no-check-update", "--no-show-model-warnings", "--no-pretty", "--no-fancy-input",
                        "--no-detect-urls", "--no-gitignore"]
             else:

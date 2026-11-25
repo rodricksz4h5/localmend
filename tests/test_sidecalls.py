@@ -59,3 +59,18 @@ def test_max_completion_tokens_capped_only():
 def test_long_system_mentioning_title_untouched():
     r = req("You are a writing assistant. Help with the title of the essay. " + "x" * 5000)
     assert sidecalls.apply(r, "llama.cpp") is None
+
+
+AIDER_COMMIT = ("You are an expert software engineer that generates concise, one-line Git commit messages "
+                "based on the provided diffs.\nReview the provided context and diffs which are about to be "
+                "committed to a git repo.\nGenerate a one-line commit message for those changes.")
+
+
+def test_aider_commit_message_is_a_side_call():
+    req = {"model": "m", "messages": [{"role": "system", "content": AIDER_COMMIT},
+                                      {"role": "user", "content": "diff --git a/x.py b/x.py ..."}]}
+    assert sidecalls.apply(req, "llama.cpp") == "commit"
+    assert req["max_tokens"] == 100 and req["chat_template_kwargs"] == {"enable_thinking": False}
+    agent = {"model": "m", "messages": [{"role": "system", "content": "Act as an expert developer. "
+                                         "Write good commit messages when asked."}]}
+    assert sidecalls.classify(agent) is None
