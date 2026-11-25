@@ -38,6 +38,9 @@ class Req:
     claude_code: bool = False      # sent by Claude Code
     cache_known: bool = False      # the server reported how much it reused (Ollama's OpenAI-style API doesn't)
     sent_sig: str | None = None    # system prompt + tools as the server got them (traces from 0.2 on)
+    users: tuple = ()              # the user messages' text, to tell sessions apart
+    think_chars: int = 0           # reasoning the model generated
+    out_chars: int = 0             # everything it generated: reasoning, answer, tool calls
 
 
 NO_TOOLS = hashlib.sha1(b"[]").hexdigest()[:8]
@@ -79,7 +82,10 @@ def load(path: str) -> list[Req]:
             system=system, first_user=first_user, side=side[0] if side else None,
             unverified_final=held or (verify.should_arm(q) and s.is_final_answer),
             fixes=r.get("fixes") or [], cut=checks.truncation(q, s), server=r.get("server") or "",
-            cache_known="cache_n" in t, sent_sig=r.get("sent_sig"),
+            cache_known="cache_n" in t, sent_sig=r.get("sent_sig"), users=_users(msgs),
+            think_chars=len(s.reasoning or ""),
+            out_chars=len(s.reasoning or "") + len(s.content or "")
+            + sum(len(c.get("name") or "") + len(c.get("arguments") or "") for c in s.tool_calls.values()),
             thought_anyway=len(s.reasoning) if q.get("think") is False else 0))
     return out
 
@@ -106,9 +112,34 @@ def _load_anthropic(r: dict, q: dict) -> Req:
         unverified_final=held or (final and verify.should_arm(q)),
         fixes=r.get("fixes") or [], server=r.get("server") or "",
         claude_code="cc_version=" in system or "Claude Code" in system,
-        cache_known="cache_read_input_tokens" in u, sent_sig=r.get("sent_sig"),
+        cache_known="cache_read_input_tokens" in u, sent_sig=r.get("sent_sig"), users=_users(msgs),
         rejected_system="sysmerge" in (r.get("fixes") or []) or (
             (r.get("status") or 200) >= 400 and bool(sysmerge.REJECTED.search(raw))))
+
+
+def _users(msgs: list) -> tuple:
+    return tuple(t for t in (_text(m.get("content")).strip() for m in msgs if m.get("role") == "user") if t)
+
+
+def _same(a: str, b: str) -> bool:
+    # Aider sends the task with reminders appended at first, then without them
+    return a == b or (min(len(a), len(b)) >= 40 and (a.startswith(b) or b.startswith(a)))
+
+
+def count_sessions(agent: list[Req]) -> int:
+    """A request continues an earlier one if it still contains that request's latest
+    user message. (The first user message is no good: Aider opens every session with
+    the same example exchange.)"""
+    lasts: list[str] = []
+    n = 0
+    for r in agent:
+        if not r.users:
+            continue
+        if not any(_same(u, q) for u in r.users for q in lasts):
+            n += 1
+        if r.users[-1] not in lasts:
+            lasts.append(r.users[-1])
+    return n or len({r.first_user for r in agent})
 
 
 def first_diff(a: str, b: str) -> int:
@@ -164,17 +195,25 @@ def diagnose(reqs: list[Req]) -> list[str]:
     on = sorted({f.split(":")[0] for r in reqs for f in r.fixes})
 
     def fix(name: str, what: str) -> str:
-        return f"  fix: {name} ({what})" + (" - already on in this trace" if name in on or name[:4] in on or name[:5] in on else "")
+        if name in on or name[:4] in on or name[:5] in on:
+            return f"  fix: localagent's {name} fix ({what}) was already on in this trace."
+        return f"  do: run your app through `localagent serve` (on by default, off with --observe): its {name} fix {what}."
 
     total = sum(r.total_s for r in reqs)
     prefill = sum(r.prompt_s for r in reqs)
     agent = [r for r in reqs if not r.side]
     sides = [r for r in reqs if r.side]
-    sessions = len({r.first_user for r in agent})
+    sessions = count_sessions(agent)
     lines.append(f"{len(reqs)} requests, {sessions} sessions, {total / 60:.1f} min of model time "
                  f"(requests can overlap; one local GPU serves them one at a time).")
     if prefill:
         lines.append(f"Re-reading prompts: {prefill / 60:.1f} min ({prefill / max(total, 1e-9):.0%} of model time).")
+    # thinking time, estimated from its share of what the model wrote
+    think = sum(r.gen_s * r.think_chars / r.out_chars for r in reqs if r.out_chars and r.think_chars)
+    if think >= 0.1 * total and think >= 30:
+        lines.append(f"Thinking: ~{think / 60:.1f} min ({think / max(total, 1e-9):.0%} of model time) went to the "
+                     "model's hidden reasoning before it answered. That is the model's choice, not a fault; a model "
+                     "or app setting that thinks less trades answer quality for speed.")
 
     cuts = [r for r in reqs if r.cut]
     if cuts:
@@ -244,7 +283,7 @@ def diagnose(reqs: list[Req]) -> list[str]:
             gen = f"generated {s_gen:,} tokens" if s_gen else "were cut off before finishing"
             lines.append(f"PROBLEM side calls: {len(sides)} {'/'.join(kinds)} request(s) took {s_time / 60:.1f} min and "
                          f"{gen} for a short answer; they share the GPU with the real work.")
-            lines.append(fix("sidecalls", "thinking off + short output cap"))
+            lines.append(fix("sidecalls", "turns thinking off and caps the answer for these short requests"))
         else:
             lines.append(f"ok side calls: {len(sides)} {'/'.join(kinds)} request(s), {s_time:.0f} s in total.")
 

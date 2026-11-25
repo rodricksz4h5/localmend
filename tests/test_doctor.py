@@ -140,3 +140,32 @@ def test_report_missing_file_says_how_to_record(tmp_path):
     with pytest.raises(SystemExit) as e:
         report(types.SimpleNamespace(trace=str(tmp_path / "nope.jsonl")))
     assert "--trace" in str(e.value)
+
+
+def test_sessions_that_open_with_the_same_example_are_told_apart(tmp_path):
+    """Aider opens every session with the same example exchange, and sends the task with
+    reminders appended at first and without them later."""
+    example = ({"role": "assistant", "content": "Ok, I will..."},)
+    task_a = "Fix the failing test in shop/discount.py, do not change the tests."
+    task_b = "Implement parse() in config.py as described in its docstring, please."
+    def aider(*later):
+        return rec("Act as an expert developer.", "Change the greeting", sse("ok"), tools=None,
+                   extra_msgs=example + tuple({"role": "user", "content": t} for t in later))
+    recs = [aider(task_a + "\n\nReminder: use SEARCH/REPLACE blocks."),
+            aider(task_a, "I added these files to the chat: shop/discount.py"),
+            aider(task_b + "\n\nReminder: use SEARCH/REPLACE blocks.")]
+    out = "\n".join(diagnose(load(write(tmp_path, recs))))
+    assert "3 requests, 2 sessions" in out
+
+
+def test_reports_time_spent_thinking(tmp_path):
+    def thinking(n):
+        delta = {"reasoning_content": "x" * 300 * n, "content": "x" * 100}
+        fin = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+               "timings": {"predicted_n": 400, "predicted_ms": 60000}}
+        return ("data: " + json.dumps({"choices": [{"index": 0, "delta": delta}]}) + "\n\n"
+                + "data: " + json.dumps(fin) + "\n\ndata: [DONE]\n\n")
+    out = "\n".join(diagnose(load(write(tmp_path, [rec("S", "task", thinking(1), total=70)]))))
+    assert "Thinking: ~0.8 min (64% of model time)" in out
+    out = "\n".join(diagnose(load(write(tmp_path, [rec("S", "task", sse("Done."), total=70)]))))
+    assert "Thinking" not in out

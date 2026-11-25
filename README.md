@@ -331,12 +331,12 @@ localagent doctor localagent-trace.jsonl   # the same report again, any time
 Re-reading prompts: 28.5 min (31% of model time).
 PROBLEM cache: the system prompt changed 14 time(s) between requests. First change at
   char 21,754 of 22,328 (97% in) ...
-  fix: prefix
+  do: run your app through `localagent serve` ...: its prefix fix moves the changing part out ...
 PROBLEM side calls: 16 title request(s) took 6.2 min ...
-  fix: sidecalls
+  do: ... its sidecalls fix turns thinking off and caps the answer for these short requests.
 PROBLEM unverified finish: 14 time(s) the model edited files and tried to finish
   without running anything since.
-  fix: verify
+  do: ... its verify fix asks once to run a check before finishing.
 ```
 
 `localagent report trace.jsonl` lists every request: time, tokens re-read vs cached,
