@@ -108,6 +108,28 @@ localagent turns thinking off for that request and caps its length, and stops th
 app gives up on a request. A 3-task check, not the full suite; `doctor` also shows that about half
 of Aider's time is the model thinking before it answers, which is the model's choice, not a fault.
 
+**Qwen Code** (the same 15 tasks, `--yolo`, 32k context). Qwen Code puts the project's memory
+folder path into its system prompt, so every new task re-reads the whole ~11.8k-token prompt
+(about 3 min each). The prefix fix removes most of those re-reads, but here the result is a draw:
+
+| | passed | median per task | total | full prompt re-reads |
+|---|---|---|---|---|
+| Qwen Code → llama.cpp | 14/15 | 6.9 min | **96 min** | 16 (47 min) |
+| Qwen Code → localagent (default) | 14/15 | **5.8 min** | 100 min | **4 (12 min)** |
+
+Why the saved ~35 min did not show up in the total:
+
+- One task (h02) took a long wrong path with localagent on: 19 min and failed, against 7.5 min
+  and a pass in the other run. Without that task the totals are 88 vs 81 min.
+- Verify asked for a check 8 times, each adding a few model turns. Each run failed a different
+  task (h02 vs t09).
+- After each task Qwen Code runs its own memory-extraction helper (1–3 min). localagent leaves it
+  alone.
+- Qwen3.5 is a hybrid model and llama.cpp only reuses its cache from saved checkpoints, so even with
+  a stable prompt some re-reading remains.
+
+One run per configuration; single tasks vary a lot.
+
 **Ollama** (OpenCode 2.3, same model as `qwen3.5:4b`, Ollama 0.40, iGPU on, 20k context)
 
 | | passed | median per task | total |
