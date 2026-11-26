@@ -1,19 +1,102 @@
 # localagent
 
-**Make coding agents work on your own hardware: diagnose, fix, measure.**
+**Find out why your coding agent is slow or wrong on a local model, and fix it.**
 
-A local proxy between your coding agent (Claude Code, OpenCode, Hermes, …) and your local model
-server (llama.cpp or Ollama). It finds and fixes the ways agent harnesses waste a
-small model's time on a laptop, without changing the agent or the model.
+Coding agents (Claude Code, OpenCode, Aider, Hermes, Qwen Code, Cline, …) are built for big cloud
+models. Point them at a 4B–9B model on your own machine and they often waste minutes per task,
+or say "done" without checking. localagent sits between your agent and your model server
+(llama.cpp or Ollama), shows you what is going wrong, and fixes what a proxy can fix, without
+changing the agent or the model.
 
 ```
-Claude Code / OpenCode / Hermes / …  ──►  localagent :4747  ──►  llama.cpp / Ollama :8080
+your agent  ──►  localagent :4747  ──►  llama.cpp / Ollama
 ```
+
+- `localagent check`: is your model server set up for agents? (about a minute)
+- `localagent doctor`: what does *your* agent waste time on? (reads a recorded session)
+- `localagent serve`: the proxy, with fixes for the problems doctor finds
 
 ![localagent doctor on a recorded Claude Code session, and the measured time for 15 tasks](docs/demo.svg)
 
 <sub>Real output for the run without the cache fix; bars from the Claude Code table below.
 Redraw with `python docs/make_demo.py TRACE.jsonl`.</sub>
+
+## Per app
+
+Measured on one laptop without a GPU (i7-1260P, Intel Iris Xe, 16 GB), Qwen3.5-4B unless noted.
+Details and the honest caveats are under [Results](#results).
+
+| App | What `doctor` found | What localagent changes |
+|---|---|---|
+| **OpenCode** 2.3 / 1.19 | Changing prompt, slow title requests, finishes without testing | 3 wrong answers → 0 (2.3); 1.6x faster (1.19); 2.2x on Ollama |
+| **Claude Code** | Fails outright on Qwen3.5 + llama.cpp (late system message); billing line breaks the cache | Works at all; 84 → 52 min for 15 tasks |
+| **Hermes Agent** | Workspace info in the prompt: full re-read per task | 31% faster, same results (15/15) |
+| **Aider** | Commit message request thinks for 10+ min, then retried | Commit messages in 7–12 s; 3/3 tasks done |
+| **Qwen Code** | Memory folder path in the prompt: full re-read per task | Re-reads 16 → 4, but total time about even |
+| **Cline CLI** | Healthy: small prompt, tests its own work | Nothing needed |
+| **Odysseus** (chat) | `think: false` ignored by Ollama | 2.7x less waiting |
+| Gemma 4 E4B (OpenCode / Claude Code, Ollama) | Same problems, model-specific cache limits | 14/15 vs 13/15 with OpenCode; no help with Claude Code |
+
+Not every app needs it, and `doctor` says so. Run it on your own sessions before deciding.
+
+## Connect your app
+
+Start the proxy in front of your model server, then point the app at `http://127.0.0.1:4747/v1`
+(any API key works, e.g. `local`; with llama.cpp any model name works, with Ollama use its name,
+e.g. `qwen3.5:4b`):
+
+```bash
+localagent serve --upstream http://127.0.0.1:8080      # llama.cpp; Ollama: http://127.0.0.1:11434
+```
+
+**OpenCode**: a provider in `opencode.json`:
+
+```json
+{
+  "provider": {"local": {
+    "npm": "@ai-sdk/openai-compatible",
+    "options": {"baseURL": "http://127.0.0.1:4747/v1"},
+    "models": {"qwen": {"tool_call": true, "limit": {"context": 32768, "output": 4096}}}
+  }},
+  "model": "local/qwen"
+}
+```
+
+**Claude Code**: see [the Claude Code settings](#claude-code-settings) below
+(`ANTHROPIC_BASE_URL=http://127.0.0.1:4747`, no `/v1`).
+
+**Hermes Agent**: in `config.yaml` (64k context or more, Hermes' own minimum):
+
+```yaml
+model:
+  provider: custom
+  base_url: http://127.0.0.1:4747/v1
+  default: qwen
+  context_length: 65536
+```
+
+**Aider**:
+
+```bash
+OPENAI_API_BASE=http://127.0.0.1:4747/v1 OPENAI_API_KEY=local aider --model openai/qwen
+```
+
+**Qwen Code**:
+
+```bash
+qwen --auth-type openai --openai-base-url http://127.0.0.1:4747/v1 --openai-api-key local -m qwen
+```
+
+**Cline CLI**:
+
+```bash
+cline auth -p openai -k local -m qwen -b http://127.0.0.1:4747/v1
+```
+
+**Anything else** with an "OpenAI-compatible" provider setting (Continue, Kilo, Goose, Open WebUI, …):
+base URL `http://127.0.0.1:4747/v1`. These are not measured yet; run `doctor` on a session to see
+whether localagent helps. Codex CLI uses the Responses API, which localagent passes through
+without fixes for now.
 
 ## Why
 
@@ -122,11 +205,6 @@ Why the saved ~35 min did not show up in the total:
 - One task (h02) took a long wrong path with localagent on: 19 min and failed, against 7.5 min
   and a pass in the other run. Without that task the totals are 88 vs 81 min. Re-run 3 more
   times each way, h02 passed all 6 times in 8–11 min, so the long failure was a one-off.
-
-**Cline CLI** (3 tasks, `-y`, 32k context). Cline needs no help here: its prompt is small
-(~4.5k characters of system prompt) and only a short tail of it changes per task, and it runs the
-tests itself before finishing. 3/3 in 7.0 min without localagent, 3/3 in 8.4 min with it, which is
-within run-to-run noise. `doctor` reports it as healthy apart from that small cache change.
 - Verify asked for a check 8 times, each adding a few model turns. Each run failed a different
   task (h02 vs t09).
 - After each task Qwen Code runs its own memory-extraction helper (1–3 min). localagent leaves it
@@ -135,6 +213,11 @@ within run-to-run noise. `doctor` reports it as healthy apart from that small ca
   a stable prompt some re-reading remains.
 
 One run per configuration; single tasks vary a lot.
+
+**Cline CLI** (3 tasks, `-y`, 32k context). Cline needs no help here: its prompt is small
+(~4.5k characters of system prompt) and only a short tail of it changes per task, and it runs the
+tests itself before finishing. 3/3 in 7.0 min without localagent, 3/3 in 8.4 min with it, which is
+within run-to-run noise. `doctor` reports it as healthy apart from that small cache change.
 
 **Ollama** (OpenCode 2.3, same model as `qwen3.5:4b`, Ollama 0.40, iGPU on, 20k context)
 
@@ -274,6 +357,7 @@ setups were run twice):
 - For Claude Code with Gemma on Ollama, connecting Claude Code to Ollama directly works and
   is what we'd suggest for now.
 
+<a id="claude-code-settings"></a>
 To run Claude Code this way:
 
 ```bash
@@ -317,8 +401,7 @@ uv tool install git+https://github.com/<owner>/localagent      # or: pipx instal
 localagent check --upstream http://127.0.0.1:8080     # a minute: is the server set up for agents?
 localagent serve --upstream http://127.0.0.1:8080
 
-# 3. point your agent's OpenAI-compatible provider at http://127.0.0.1:4747/v1
-#    (Claude Code: ANTHROPIC_BASE_URL=http://127.0.0.1:4747, see above)
+# 3. point your agent at http://127.0.0.1:4747/v1, see "Connect your app" above
 ```
 
 **On a Mac** the same steps work; the server side is:
@@ -449,16 +532,17 @@ python bench/compare.py bench/results/base bench/results/fixed
 ```
 
 Each run uses its own isolated agent config and home dir, so your own setup is never
-touched. `--harness hermes` runs Hermes Agent instead (needs ≥64k server context);
+touched. `--harness aider`, `--harness qwen` and `--harness cline` run those apps;
+`--harness hermes` runs Hermes Agent (needs ≥64k server context);
 `--harness claude --base-url http://127.0.0.1:4747` runs Claude Code (non-interactive; file edits and a
 short list of commands such as python, pytest, ls and grep are pre-approved, see `CLAUDE_TOOLS`).
 
 ## Status
 
 Early. Works with any OpenAI-compatible chat completions server (streaming and
-non-streaming), and with Anthropic Messages servers for Claude Code (tested on llama.cpp and Ollama). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent; llama.cpp
-and Ollama), Gemma 4 E4B (OpenCode 2.3, Ollama), Odysseus (Qwen3.5-4B, Ollama) and Claude Code (Qwen3.5-4B,
-llama.cpp; Gemma 4 E4B, Ollama).
+non-streaming), and with Anthropic Messages servers for Claude Code (tested on llama.cpp and Ollama). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent, Aider, Qwen Code, Cline CLI;
+llama.cpp and Ollama), Gemma 4 E4B (OpenCode 2.3, Ollama), Odysseus (Qwen3.5-4B, Ollama) and Claude Code
+(Qwen3.5-4B, llama.cpp; Gemma 4 E4B, Ollama).
 All measurements so far are from one Windows laptop (Intel iGPU); the tests also pass on
 Linux. macOS is not tested on a real Mac yet. More models, apps and machines (Apple Silicon first) are next.
 
