@@ -6,7 +6,7 @@ and a hidden pytest file (never visible to the agent) grades the result.
     python bench/run.py --label base --base-url http://127.0.0.1:8080/v1 --model qwen
     python bench/run.py --label fixed --base-url http://127.0.0.1:4747/v1 --model qwen
 
-Harnesses: OpenCode (`opencode run`), Hermes (`hermes chat -q`), Aider (`aider --message`), Qwen Code (`qwen --yolo`), Cline (`cline -y`) and Claude Code
+Harnesses: OpenCode (`opencode run`), Hermes (`hermes chat -q`), Aider (`aider --message`), Qwen Code (`qwen --yolo`), Cline (`cline -y`), Codex CLI (`codex exec`) and Claude Code
 (`claude -p`, Anthropic Messages API; --base-url is the server root). Each run
 gets its own config and data dirs, so your own setup is never touched.
 Hermes needs a server context of at least 64K (its own minimum).
@@ -161,6 +161,21 @@ def cline_env(home: Path, cline: list, base_url: str, model: str) -> tuple[dict,
     return env, dirs
 
 
+def codex_env(home: Path, base_url: str, model: str, ctx: int) -> dict:
+    """Codex CLI with its own CODEX_HOME, pointed at base_url (Responses API), analytics and
+    update checks off."""
+    ch = home / "codex_home"
+    ch.mkdir(parents=True, exist_ok=True)
+    (ch / "config.toml").write_text("\n".join([
+        f'model = "{model}"', 'model_provider = "local"', f"model_context_window = {ctx}",
+        "check_for_update_on_startup = false", "", "[analytics]", "enabled = false", "",
+        "[model_providers.local]", 'name = "local"', f'base_url = "{base_url}"', 'wire_api = "responses"', ""]),
+        encoding="utf-8")
+    env = dict(os.environ)
+    env.update({"CODEX_HOME": str(ch), "HOME": str(home), "USERPROFILE": str(home)})
+    return env
+
+
 CLAUDE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(python:*)", "Bash(python -m pytest:*)",
                 "Bash(pytest:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(find:*)"]
 
@@ -190,7 +205,7 @@ def main() -> None:
     p.add_argument("--label", required=True)
     p.add_argument("--base-url", required=True, help="OpenAI-compatible base URL, e.g. http://127.0.0.1:4747/v1")
     p.add_argument("--model", required=True)
-    p.add_argument("--harness", choices=["opencode", "hermes", "claude", "aider", "qwen", "cline"], default="opencode")
+    p.add_argument("--harness", choices=["opencode", "hermes", "claude", "aider", "qwen", "cline", "codex"], default="opencode")
     p.add_argument("--claude", default="claude", help="path to the claude binary")
     p.add_argument("--env", action="append", default=[], help="extra KEY=VALUE for the agent's environment")
     p.add_argument("--claude-arg", action="append", default=[], help="extra argument for claude, e.g. --exclude-dynamic-system-prompt-sections")
@@ -198,6 +213,7 @@ def main() -> None:
     p.add_argument("--aider", default="aider", help="aider command")
     p.add_argument("--qwen", default="qwen", help="Qwen Code command")
     p.add_argument("--cline", default="cline", help="Cline CLI command")
+    p.add_argument("--codex", default="codex", help="Codex CLI command")
     p.add_argument("--aider-commits", action="store_true",
                    help="let Aider commit its edits as it does by default (it then asks the model for commit messages)")
     p.add_argument("--hermes", default="hermes", help="hermes command, e.g. 'python -m hermes_cli.main'")
@@ -223,6 +239,8 @@ def main() -> None:
     elif a.harness == "cline":
         cline = shlex.split(a.cline, posix=os.name != "nt")
         env, cline_dirs = cline_env(out / "_cline_home", cline, a.base_url, a.model)
+    elif a.harness == "codex":
+        env = codex_env(out / "_codex_home", a.base_url, a.model, a.ctx)
     else:
         env = hermes_env(out / "_hermes_home", a.base_url, a.model, a.ctx)
     env.update(kv.split("=", 1) for kv in a.env)
@@ -272,6 +290,9 @@ def main() -> None:
             elif a.harness == "cline":
                 cmd = [*cline, "-y", "--json", "-c", str(ws), *cline_dirs,
                        "-P", "openai-compatible", "-m", a.model, prompt]
+            elif a.harness == "codex":
+                cmd = [*shlex.split(a.codex, posix=os.name != "nt"), "exec", "--json", "--skip-git-repo-check",
+                       "--dangerously-bypass-approvals-and-sandbox", "-C", str(ws), prompt]
             else:
                 cmd = [*shlex.split(a.hermes, posix=os.name != "nt"), "chat", "-q", prompt, "--yolo", "--format", "stream-json"]
             # Some harnesses (OpenCode 2.x) take the project dir from $PWD, not the process cwd.

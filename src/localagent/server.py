@@ -16,7 +16,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
-from . import checks, upstream
+from . import checks, responses as resp_api, upstream
 from .fixes import anthropic, sidecalls, sysmerge, verify
 from .fixes.prefix import PrefixStabilizer, ReuseWatch
 from .sse import summarize
@@ -91,7 +91,8 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         conversation, retry once, and do so for this model from now on."""
         r = await client.send(client.build_request("POST", path, json=body, headers=headers, params=params),
                               stream=stream)
-        if settings.sysmerge and r.status_code >= 400 and sysmerge.mid_system(body):
+        sm = resp_api if path.endswith("/responses") else sysmerge
+        if settings.sysmerge and r.status_code >= 400 and sm.mid_system(body):
             await r.aread()
             if sysmerge.REJECTED.search(r.text):
                 await r.aclose()
@@ -99,7 +100,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                 if "sysmerge" not in warned:
                     warn("sysmerge", "the model's chat template only accepts a system message at the start, "
                          "and this app sends more later on. Moving them into the conversation (sysmerge).")
-                sysmerge.merge(body)
+                sm.merge(body)
                 fixes.append("sysmerge")
                 r = await client.send(client.build_request("POST", path, json=body, headers=headers,
                                                            params=params), stream=stream)
@@ -135,8 +136,8 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         async for c in r.aiter_raw():
             yield c
 
-    def presend_merge(req: dict, fixes: list[str]) -> None:
-        if settings.sysmerge and str(req.get("model")) in merge_models and sysmerge.merge(req):
+    def presend_merge(req: dict, fixes: list[str], sm=sysmerge) -> None:
+        if settings.sysmerge and str(req.get("model")) in merge_models and sm.merge(req):
             fixes.append("sysmerge")
 
     async def passthrough(request: Request) -> Response:
@@ -398,12 +399,72 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         sessions.mark(req, text)
         return stream_back(r, {"held_answer": text})
 
+    async def responses(request: Request) -> Response:
+        """Responses API (Codex CLI). Only sysmerge applies here (Codex's developer message
+        breaks strict templates); otherwise passed through unchanged, and logged and traced
+        so `doctor` can read it."""
+        t0 = time.time()
+        raw = await request.body()
+        try:
+            req = json.loads(raw)
+        except ValueError:
+            req = None
+        if not isinstance(req, dict):
+            return await passthrough(request)
+        original = copy.deepcopy(req) if trace.enabled else None
+        fixes: list[str] = []
+        presend_merge(req, fixes, resp_api)
+        path = request.url.path
+        try:
+            r = await unless_gone(request, send_upstream(req, path, _fwd_headers(request.headers),
+                                                         request.query_params, True, fixes))
+        except httpx.TransportError as e:
+            return unreachable(e)
+        if r is None:
+            return gone()
+        kind_now = await server_type()
+        stats["chats"] += 1
+        num = stats["chats"]
+        buf: list[bytes] = []
+
+        def record() -> None:
+            body = b"".join(buf)
+            s = resp_api.summarize(body)
+            if settings.log:
+                t = s.timings or {}
+                parts = [f"#{num}", f"{time.time() - t0:6.1f}s"]
+                if t.get("prompt_n") is not None:
+                    parts.append(f"prompt read {t['prompt_n']:,}" +
+                                 (f", reused {t['cache_n']:,}" if t.get("cache_n") is not None else ""))
+                if s.reasoning:
+                    parts.append(f"thinking {len(s.reasoning):,} chars")
+                parts.append("fixes: " + (", ".join(fixes) or "-"))
+                print("localagent: " + "  ".join(parts), file=sys.stderr, flush=True)
+            if trace.enabled:
+                trace.write({"t": t0, "path": path, "fixes": fixes, "armed": False, "server": kind_now,
+                             "status": r.status_code, "total_s": round(time.time() - t0, 2),
+                             "request": original, "response": body.decode("utf-8", "replace")})
+
+        async def gen():
+            try:
+                async for chunk in chunks(r):
+                    buf.append(chunk)
+                    yield chunk
+            finally:
+                await r.aclose()
+                record()
+
+        return StreamingResponse(gen(), status_code=r.status_code, headers=_resp_headers(r.headers),
+                                 media_type=r.headers.get("content-type"))
+
     routes = [
         Route("/v1/messages", messages, methods=["POST"]),
         # ANTHROPIC_BASE_URL=http://127.0.0.1:4747/v1 (with /v1) makes Claude Code call this
         Route("/v1/v1/messages", messages, methods=["POST"]),
         Route("/v1/chat/completions", chat, methods=["POST"]),
         Route("/chat/completions", chat, methods=["POST"]),
+        Route("/v1/responses", responses, methods=["POST"]),
+        Route("/responses", responses, methods=["POST"]),
         Route("/{path:path}", passthrough, methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),
     ]
     middleware = []

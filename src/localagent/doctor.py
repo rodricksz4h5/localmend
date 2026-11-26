@@ -11,7 +11,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 
-from . import checks
+from . import checks, responses as resp_api
 from .fixes import anthropic, sidecalls, sysmerge, verify
 from .fixes.prefix import _diff_regions
 from .sse import summarize
@@ -63,9 +63,13 @@ def load(path: str) -> list[Req]:
         if "/messages" in r.get("path", "") and isinstance(q, dict):
             out.append(_load_anthropic(r, q))
             continue
-        if "chat/completions" not in r.get("path", "") or not isinstance(q, dict):
+        if "/responses" in r.get("path", "") and isinstance(q, dict):
+            # Codex CLI: read it as the chat completions request it amounts to
+            s, q = resp_api.summarize(r.get("response", "")), resp_api.to_chat(q)
+        elif "chat/completions" in r.get("path", "") and isinstance(q, dict):
+            s = summarize(r.get("response", ""))
+        else:
             continue
-        s = summarize(r.get("response", ""))
         t = s.timings or {}
         msgs = q.get("messages") or []
         system = next((_text(m.get("content")) for m in msgs if m.get("role") == "system"), "")

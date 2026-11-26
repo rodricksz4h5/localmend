@@ -34,6 +34,7 @@ Details and the honest caveats are under [Results](#results).
 | **Aider** | Commit message request thinks for 10+ min, then retried | Commit messages in 7–12 s; 3/3 tasks done |
 | **Qwen Code** | Memory folder path in the prompt: full re-read per task | Re-reads 16 → 4, but total time about even |
 | **Cline CLI** | Healthy: small prompt, tests its own work | Nothing needed |
+| **Codex CLI** | Fails outright on Qwen3.5 + llama.cpp (developer message after its instructions) | Works at all (sysmerge); see the note below |
 | **Odysseus** (chat) | `think: false` ignored by Ollama | 2.7x less waiting |
 | Gemma 4 E4B (OpenCode / Claude Code, Ollama) | Same problems, model-specific cache limits | 14/15 vs 13/15 with OpenCode; no help with Claude Code |
 
@@ -93,10 +94,22 @@ qwen --auth-type openai --openai-base-url http://127.0.0.1:4747/v1 --openai-api-
 cline auth -p openai -k local -m qwen -b http://127.0.0.1:4747/v1
 ```
 
+**Codex CLI**: in `~/.codex/config.toml`:
+
+```toml
+model = "qwen"
+model_provider = "local"
+model_context_window = 32768
+
+[model_providers.local]
+name = "local"
+base_url = "http://127.0.0.1:4747/v1"
+wire_api = "responses"
+```
+
 **Anything else** with an "OpenAI-compatible" provider setting (Continue, Kilo, Goose, Open WebUI, …):
 base URL `http://127.0.0.1:4747/v1`. These are not measured yet; run `doctor` on a session to see
-whether localagent helps. Codex CLI uses the Responses API, which localagent passes through
-without fixes for now.
+whether localagent helps.
 
 ## Why
 
@@ -218,6 +231,14 @@ One run per configuration; single tasks vary a lot.
 (~4.5k characters of system prompt) and only a short tail of it changes per task, and it runs the
 tests itself before finishing. 3/3 in 7.0 min without localagent, 3/3 in 8.4 min with it, which is
 within run-to-run noise. `doctor` reports it as healthy apart from that small cache change.
+
+**Codex CLI** (0.144, a smoke test, not the suite). Codex uses the Responses API and sends a
+"developer" message right after its instructions. Qwen3.5's template refuses a second system
+message, so on llama.cpp every request fails (HTTP 500) and Codex gives up. localagent folds
+that message into the instructions (sysmerge) and Codex works. What it can't fix: for a model
+Codex doesn't know, its instructions say to edit files with an `apply_patch` tool that it then
+doesn't offer. On Windows the 4B model kept printing the file with a PowerShell command instead
+of writing it, 40 turns without progress. A bigger model may cope; we haven't measured one yet.
 
 **Ollama** (OpenCode 2.3, same model as `qwen3.5:4b`, Ollama 0.40, iGPU on, 20k context)
 
@@ -485,9 +506,9 @@ anything you typed). They stay on your machine; read one before sharing it.
 
 ### Known limits
 
-- `/v1/chat/completions` gets every fix; `/v1/messages` (Claude Code) gets prefix, sysmerge and verify.
-  Everything else (Ollama's native `/api/chat`, the Responses API, embeddings) passes through
-  untouched.
+- `/v1/chat/completions` gets every fix; `/v1/messages` (Claude Code) gets prefix, sysmerge and verify;
+  `/v1/responses` (Codex CLI) gets sysmerge only, and `doctor` reads it. Everything else (Ollama's
+  native `/api/chat`, embeddings) passes through untouched.
 - After an edit with no check yet, verify reads each answer in full before passing it on,
   so the app sees no streaming output for those turns. Apps with a short first-byte
   timeout may give up first. `--no-verify` turns this off.
@@ -532,7 +553,7 @@ python bench/compare.py bench/results/base bench/results/fixed
 ```
 
 Each run uses its own isolated agent config and home dir, so your own setup is never
-touched. `--harness aider`, `--harness qwen` and `--harness cline` run those apps;
+touched. `--harness aider`, `qwen`, `cline` and `codex` run those apps;
 `--harness hermes` runs Hermes Agent (needs ≥64k server context);
 `--harness claude --base-url http://127.0.0.1:4747` runs Claude Code (non-interactive; file edits and a
 short list of commands such as python, pytest, ls and grep are pre-approved, see `CLAUDE_TOOLS`).
@@ -540,7 +561,7 @@ short list of commands such as python, pytest, ls and grep are pre-approved, see
 ## Status
 
 Early. Works with any OpenAI-compatible chat completions server (streaming and
-non-streaming), and with Anthropic Messages servers for Claude Code (tested on llama.cpp and Ollama). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent, Aider, Qwen Code, Cline CLI;
+non-streaming), and with Anthropic Messages servers for Claude Code (tested on llama.cpp and Ollama). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent, Aider, Qwen Code, Cline CLI, Codex CLI;
 llama.cpp and Ollama), Gemma 4 E4B (OpenCode 2.3, Ollama), Odysseus (Qwen3.5-4B, Ollama) and Claude Code
 (Qwen3.5-4B, llama.cpp; Gemma 4 E4B, Ollama).
 All measurements so far are from one Windows laptop (Intel iGPU); the tests also pass on
