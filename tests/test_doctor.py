@@ -184,3 +184,27 @@ def test_reports_time_spent_thinking(tmp_path):
     assert "Thinking: ~0.8 min (64% of model time)" in out
     out = "\n".join(diagnose(load(write(tmp_path, [rec("S", "task", sse("Done."), total=70)]))))
     assert "Thinking" not in out
+
+
+def test_app_timeout_and_resend_is_reported(tmp_path):
+    """Free Claude Code waits 120 s for the first event, then hangs up and sends the request
+    again: the cut-off request has no finish, only llama.cpp's keep-alive comments."""
+    cut = rec("Stable prompt.", "task", ":\n\n:\n\n", total=120.1)
+    recs = [cut, rec("Stable prompt.", "task", sse(tool="bash"), total=60), rec("Stable prompt.", "task", sse("Done."))]
+    out = "\n".join(diagnose(load(write(tmp_path, recs))))
+    assert "PROBLEM timeout: 1 time(s)" in out and "~120 s" in out and "HTTP_READ_TIMEOUT" in out
+
+
+def test_no_timeout_reported_for_short_or_not_resent_or_failed_requests(tmp_path):
+    short = rec("Stable prompt.", "task", ":\n\n", total=5)                 # user pressed Esc quickly
+    lone = rec("Stable prompt.", "other task", ":\n\n", total=200)          # never sent again
+    failed = {**rec("Stable prompt.", "task", "{}", total=200), "status": 500}  # the server refused it
+    recs = [short, rec("Stable prompt.", "task", sse("Done.")), failed, rec("Stable prompt.", "task", sse("Done.")), lone]
+    assert "PROBLEM timeout" not in "\n".join(diagnose(load(write(tmp_path, recs))))
+
+
+def test_timeout_with_a_server_that_kept_the_half_read_prompt_says_little_was_lost(tmp_path):
+    cut = rec("Stable prompt.", "task", ":\n\n:\n\n", total=120.1)
+    again = rec("Stable prompt.", "task", sse(tool="bash", timings={"prompt_n": 2600, "cache_n": 10800}), total=60)
+    out = "\n".join(diagnose(load(write(tmp_path, [cut, again, rec("Stable prompt.", "task", sse("Done."))]))))
+    assert "PROBLEM timeout: 1" in out and "little was lost" in out and "min of waiting" not in out

@@ -149,7 +149,12 @@ class PrefixStabilizer:
         return hashlib.sha1(blob.encode()).hexdigest()
 
     def _extract_known(self, system: str) -> tuple[str, list[str]]:
+        from . import anthropic   # Claude Code's prompt, converted by a proxy such as Free Claude Code
         moved = []
+        if anthropic.BILLING.match(system):     # changes every session; a local model has no use for it
+            system = system.partition("\n")[2].lstrip("\n")
+        system, mem = anthropic._move_memory_dir(system)
+        moved += mem
         for pat in KNOWN_PATTERNS:
             m = pat.search(system)
             if m:

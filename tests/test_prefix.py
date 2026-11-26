@@ -135,3 +135,19 @@ def test_tool_less_chat_apps_are_not_learned():
         r = generic_req(v, "t")
         del r["tools"]
         assert st.apply(r) == []
+
+
+def test_claude_code_prompt_converted_by_a_proxy_is_stabilised_from_the_first_session():
+    """Free Claude Code turns Claude Code's request into a chat completions one: the billing
+    line and the memory folder arrive inside an OpenAI-style system message."""
+    def fcc_req(ver, project, task):
+        system = (f"x-anthropic-billing-header: cc_version=2.1.332.{ver}; cc_entrypoint=sdk-cli;\n\n" + BIG_A
+                  + f"You have a persistent file-based memory at `C:/u/.claude/projects/{project}/memory/`.\n" + BIG_B)
+        return {"model": "m", "tools": TOOLS, "messages": [{"role": "system", "content": system},
+                                                            {"role": "user", "content": task}]}
+    st = PrefixStabilizer()
+    a, b = fcc_req("c55", "p1", "fix bug"), fcc_req("bd3", "p2", "add feature")
+    assert st.apply(a) and st.apply(b)
+    assert a["messages"][0]["content"] == b["messages"][0]["content"]
+    assert "billing" not in a["messages"][0]["content"] and "p1" not in a["messages"][0]["content"]
+    assert "Memory directory: `C:/u/.claude/projects/p1/memory/`" in a["messages"][1]["content"]

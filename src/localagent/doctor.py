@@ -41,6 +41,7 @@ class Req:
     users: tuple = ()              # the user messages' text, to tell sessions apart
     think_chars: int = 0           # reasoning the model generated
     out_chars: int = 0             # everything it generated: reasoning, answer, tool calls
+    gave_up: bool = False          # the answer never finished, after a while: the app (or a proxy) hung up
 
 
 NO_TOOLS = hashlib.sha1(b"[]").hexdigest()[:8]
@@ -90,8 +91,18 @@ def load(path: str) -> list[Req]:
             think_chars=len(s.reasoning or ""),
             out_chars=len(s.reasoning or "") + len(s.content or "")
             + sum(len(c.get("name") or "") + len(c.get("arguments") or "") for c in s.tool_calls.values()),
-            thought_anyway=len(s.reasoning) if q.get("think") is False else 0))
+            thought_anyway=len(s.reasoning) if q.get("think") is False else 0,
+            gave_up=_gave_up(r, not s.finish)))
     return out
+
+
+GAVE_UP_AFTER_S = 30
+
+
+def _gave_up(r: dict, unfinished: bool) -> bool:
+    """The answer never finished, after a while, and the server reported no error:
+    whoever sent the request stopped waiting (an app's or a proxy's timeout)."""
+    return unfinished and (r.get("status") or 200) < 400 and float(r.get("total_s") or 0) >= GAVE_UP_AFTER_S
 
 
 def _load_anthropic(r: dict, q: dict) -> Req:
@@ -117,6 +128,7 @@ def _load_anthropic(r: dict, q: dict) -> Req:
         fixes=r.get("fixes") or [], server=r.get("server") or "",
         claude_code="cc_version=" in system or "Claude Code" in system,
         cache_known="cache_read_input_tokens" in u, sent_sig=r.get("sent_sig"), users=_users(msgs),
+        gave_up=_gave_up(r, stop is None),
         rejected_system="sysmerge" in (r.get("fixes") or []) or (
             (r.get("status") or 200) >= 400 and bool(sysmerge.REJECTED.search(raw))))
 
@@ -314,6 +326,31 @@ def diagnose(reqs: list[Req]) -> list[str]:
         lines.append("ok verification: the model ran something after its last edit before finishing.")
     else:
         lines.append("ok verification: no tool use in this trace (plain chat), nothing to check.")
+
+    # The app stopped waiting before the answer was complete and sent the same request again
+    retried = []
+    for i, r in enumerate(reqs):
+        if r.gave_up and r.users:
+            again = next((n for n in reqs[i + 1:i + 4] if n.users == r.users), None)
+            if again:
+                retried.append((r, again))
+    if retried:
+        waits = sorted(r.total_s for r, _ in retried)
+        kept = [n for _, n in retried if n.cache_known and n.cache_n >= n.prompt_n]
+        lines.append(f"PROBLEM timeout: {len(retried)} time(s) the app (or a proxy in between) stopped waiting after "
+                     f"~{waits[len(waits) // 2]:.0f} s, before the answer was complete, and sent the same request "
+                     f"again. On a laptop a new session's prompt can take minutes to read.")
+        if len(kept) == len(retried):
+            lines.append("  (here the server kept what it had already read and the retry carried on from there, so "
+                         "little was lost; a server that can't do that starts over every time and may never answer.)")
+        elif all(n.cache_known for _, n in retried):
+            over = [r for r, n in retried if n not in kept]
+            lines.append(f"  The retry started over {len(over)} time(s), throwing away "
+                         f"{sum(r.total_s for r in over) / 60:.1f} min of waiting.")
+        else:
+            lines.append("  (this server doesn't report how much of a prompt it reused, so how much was lost is unknown.)")
+        lines.append("  do: raise that timeout. Free Claude Code: HTTP_READ_TIMEOUT=900 in ~/.fcc/.env (default 120 s); "
+                     "Claude Code: API_TIMEOUT_MS=3600000; other apps: their request timeout setting.")
 
     lines.append(f"fixes active in this trace: {', '.join(on) if on else 'none'}")
     return lines
