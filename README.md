@@ -35,6 +35,7 @@ Details and the honest caveats are under [Results](#results).
 | **Qwen Code** | Memory folder path in the prompt: full re-read per task | Re-reads 16 → 4, but total time about even |
 | **Cline CLI** | Healthy: small prompt, tests its own work | Nothing needed |
 | **Codex CLI** | Fails outright on Qwen3.5 + llama.cpp (developer message after its instructions) | Works at all (sysmerge); see the note below |
+| **Free Claude Code** (Claude Code via FCC, llama.cpp) | Every new task re-reads the whole prompt; FCC gives up after 120 s and resends | 16.4 → 10.1 min for 3 tasks, no more timeouts |
 | **Odysseus** (chat) | `think: false` ignored by Ollama | 2.7x less waiting |
 | Gemma 4 E4B (OpenCode / Claude Code, Ollama) | Same problems, model-specific cache limits | 14/15 vs 13/15 with OpenCode; no help with Claude Code |
 
@@ -106,6 +107,17 @@ name = "local"
 base_url = "http://127.0.0.1:4747/v1"
 wire_api = "responses"
 ```
+
+**Free Claude Code (FCC)**: in `~/.fcc/.env`, point its local provider at localagent instead of the
+model server, and start localagent with `--upstream` set to the model server:
+
+```bash
+MODEL="llamacpp/qwen"
+LLAMACPP_BASE_URL="http://127.0.0.1:4747/v1"
+```
+
+(Measured with llama.cpp. FCC's LM Studio and Ollama providers speak the same API, so
+`LM_STUDIO_BASE_URL` / `OLLAMA_BASE_URL` pointed at localagent should work the same way; not measured yet.)
 
 **Anything else** with an "OpenAI-compatible" provider setting (Continue, Kilo, Goose, Open WebUI, …):
 base URL `http://127.0.0.1:4747/v1`. These are not measured yet; run `doctor` on a session to see
@@ -239,6 +251,31 @@ that message into the instructions (sysmerge) and Codex works. What it can't fix
 Codex doesn't know, its instructions say to edit files with an `apply_patch` tool that it then
 doesn't offer. On Windows the 4B model kept printing the file with a PowerShell command instead
 of writing it, 40 turns without progress. A bigger model may cope; we haven't measured one yet.
+
+**Free Claude Code** (FCC, a router that lets Claude Code and other agents use many model
+providers, here llama.cpp; Claude Code via `fcc-claude`, 3 tasks, Qwen3.5-4B). FCC turns Claude
+Code's requests into chat completions and already moves its changing environment block out of the
+system prompt, but two changing lines survive: Claude Code's billing line and the project's memory
+folder. So every new task re-read the whole ~13k-token prompt, ~3.5 min. On top of that, FCC waits
+at most 120 s for the model's first event (`HTTP_READ_TIMEOUT`, keep-alives don't count), then
+hangs up and sends the request again:
+
+| Claude Code → FCC → … → llama.cpp | passed | total | FCC timeouts |
+|---|---|---|---|
+| localagent recording only (`--observe`) | 3/3 | 16.4 min | 3 |
+| localagent (`--no-verify`) | 3/3 | **10.1 min** | **0** |
+
+- With the prefix fix a new task's first request took 68–75 s instead of ~210 s, under FCC's limit,
+  so nothing timed out. The first request after starting the model server still reads everything
+  (~190 s) and hits the limit once; in the run above the server was already warm. Allowing for
+  that it is about 1.4x faster.
+- On llama.cpp the timeouts themselves cost little: the server keeps what it had read and the retry
+  carries on (raising FCC's timeout to 900 s alone: 17.2 min). A server that can't keep a half-read
+  prompt starts over on every retry and may never answer, which may be what FCC users report with
+  LM Studio ([FCC #735](https://github.com/Alishahryar1/free-claude-code/issues/735)); not measured.
+  `doctor` now reports such timeouts, with the setting to raise.
+- verify on (the default) took 19.8 min here: its checks cost time on three easy tasks that passed
+  anyway. One run per configuration; the first two runs used a 64k context, the last a 32k one.
 
 **Ollama** (OpenCode 2.3, same model as `qwen3.5:4b`, Ollama 0.40, iGPU on, 20k context)
 
@@ -539,8 +576,11 @@ are written only if you ask for one.
 | [cachekeeper](https://github.com/Monem-Benjeddou/cachekeeper) | cache misses, live | no (observe only) | no | no |
 | [local-llm-kv-cache](https://github.com/the-code-foundry/local-llm-kv-cache) | no | saves llama.cpp's cache to disk | no | no |
 | [ollama-nothink-proxy](https://github.com/FreeWizardWu/ollama-nothink-proxy) | no | no | no | thinking off for every request |
-| localagent | cache, side calls, thinking, unverified finish (`doctor`) | yes | yes | only for side calls and an explicit `think: false` |
+| [Free Claude Code](https://github.com/Alishahryar1/free-claude-code) | no (`fcc-doctor` collects settings for bug reports) | routes 12 agents to 61 providers, free cloud tiers first | no | per-model thinking settings |
+| localagent | cache, side calls, thinking, unverified finish, timeouts (`doctor`) | yes | yes | only for side calls and an explicit `think: false` |
 
+Free Claude Code solves a different problem (which provider, for free) and works with localagent:
+put localagent between FCC and your local server (see [Connect your app](#connect-your-app)).
 cachekeeper's live per-request view of cache misses is more detailed than ours; use it
 alongside if that's what you need (it also defaults to port 4141, ours is 4747).
 
@@ -563,7 +603,7 @@ short list of commands such as python, pytest, ls and grep are pre-approved, see
 Early. Works with any OpenAI-compatible chat completions server (streaming and
 non-streaming), and with Anthropic Messages servers for Claude Code (tested on llama.cpp and Ollama). Measured with Qwen3.5-4B (OpenCode 1.19 and 2.3, Hermes Agent, Aider, Qwen Code, Cline CLI, Codex CLI;
 llama.cpp and Ollama), Gemma 4 E4B (OpenCode 2.3, Ollama), Odysseus (Qwen3.5-4B, Ollama) and Claude Code
-(Qwen3.5-4B, llama.cpp; Gemma 4 E4B, Ollama).
+(Qwen3.5-4B, llama.cpp, directly and via Free Claude Code; Gemma 4 E4B, Ollama).
 All measurements so far are from one Windows laptop (Intel iGPU); the tests also pass on
 Linux. macOS is not tested on a real Mac yet. More models, apps and machines (Apple Silicon first) are next.
 
