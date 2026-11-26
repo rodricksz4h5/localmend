@@ -120,7 +120,8 @@ folder path into its system prompt, so every new task re-reads the whole ~11.8k-
 Why the saved ~35 min did not show up in the total:
 
 - One task (h02) took a long wrong path with localagent on: 19 min and failed, against 7.5 min
-  and a pass in the other run. Without that task the totals are 88 vs 81 min.
+  and a pass in the other run. Without that task the totals are 88 vs 81 min. Re-run 3 more
+  times each way, h02 passed all 6 times in 8–11 min, so the long failure was a one-off.
 - Verify asked for a check 8 times, each adding a few model turns. Each run failed a different
   task (h02 vs t09).
 - After each task Qwen Code runs its own memory-extraction helper (1–3 min). localagent leaves it
