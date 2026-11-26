@@ -105,6 +105,29 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                                                            params=params), stream=stream)
         return r
 
+    async def unless_gone(request: Request, coro):
+        """Await the server's reply, but stop if the app hangs up first. A server answering
+        a non-streamed request sends nothing until the whole answer is done; if the app
+        gives up meanwhile (a timeout, the user pressed Esc), closing our connection stops
+        the model instead of letting it run on and hold up the next request.
+        Returns None if the app went away."""
+        task = asyncio.ensure_future(coro)
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=0.5)
+            if done:
+                return task.result()
+            if await request.is_disconnected():
+                task.cancel()
+                try:
+                    r = await task
+                    await r.aclose()      # the reply arrived just as we cancelled
+                except BaseException:
+                    pass
+                return None
+
+    def gone() -> Response:
+        return Response(status_code=499)  # nginx's "client closed request"; nobody reads it
+
     async def chunks(r: httpx.Response):
         if hasattr(r, "_content"):       # already read (an error we looked at)
             yield r.content
@@ -121,9 +144,11 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         up = client.build_request(request.method, request.url.path, params=request.query_params,
                                   content=body or None, headers=_fwd_headers(request.headers))
         try:
-            r = await client.send(up, stream=True)
+            r = await unless_gone(request, client.send(up, stream=True))
         except httpx.TransportError as e:
             return unreachable(e)
+        if r is None:
+            return gone()
 
         async def gen():
             try:
@@ -201,10 +226,12 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
 
         if not armed:
             try:
-                r = await send_upstream(req, path, headers, request.query_params, True,
-                                        fixes)
+                r = await unless_gone(request, send_upstream(req, path, headers, request.query_params, True,
+                                                             fixes))
             except httpx.TransportError as e:
                 return unreachable(e)
+            if r is None:
+                return gone()
             buf: list[bytes] = []
 
             async def gen():
@@ -222,19 +249,13 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         # Nothing is streamed meanwhile, so watch the app: if it gives up (the user
         # pressed Esc), stop the model too instead of letting it run on and block the
         # next request on a single-slot server.
-        task = asyncio.ensure_future(send_upstream(req, path, headers, request.query_params, False,
-                                                   fixes))
-        while True:
-            done, _ = await asyncio.wait({task}, timeout=0.5)
-            if done:
-                break
-            if await request.is_disconnected():
-                task.cancel()
-                return Response(status_code=499)
         try:
-            first = task.result()
+            first = await unless_gone(request, send_upstream(req, path, headers, request.query_params, False,
+                                                             fixes))
         except httpx.TransportError as e:
             return unreachable(e)
+        if first is None:
+            return gone()
         s = summarize(first.content)
         if first.status_code != 200 or not s.is_final_answer:
             record(first.content)
@@ -342,24 +363,20 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
 
         if not armed:
             try:
-                r = await send_upstream(req, path, headers, request.query_params, True, fixes)
+                r = await unless_gone(request, send_upstream(req, path, headers, request.query_params, True, fixes))
             except httpx.TransportError as e:
                 return unreachable(e)
+            if r is None:
+                return gone()
             return stream_back(r)
 
         # Armed: read the whole answer before deciding whether to pass it on (see chat()).
-        task = asyncio.ensure_future(send_upstream(req, path, headers, request.query_params, False, fixes))
-        while True:
-            done, _ = await asyncio.wait({task}, timeout=0.5)
-            if done:
-                break
-            if await request.is_disconnected():
-                task.cancel()
-                return Response(status_code=499)
         try:
-            first = task.result()
+            first = await unless_gone(request, send_upstream(req, path, headers, request.query_params, False, fixes))
         except httpx.TransportError as e:
             return unreachable(e)
+        if first is None:
+            return gone()
 
         def hand_back() -> Response:
             record(first.status_code, first.content)
