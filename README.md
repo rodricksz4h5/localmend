@@ -94,6 +94,20 @@ the whole ~11.6k-token prompt, 2.5–4 min every time. With the prefix fix:
 One run per configuration; the llama.cpp run was split over two sessions (a laptop crash in
 between), and single tasks vary a lot (one took 6 min in one run and 23 in the other).
 
+**Aider** (3 tasks, its default settings, 32k context). Aider's own prompt is small and stable,
+so there is nothing to cache. The trouble is a side request: after every edit Aider asks the model
+for a one-line commit message. A thinking model thought about that line for over 10 minutes,
+Aider timed out and asked again, and the abandoned request kept the model busy for nobody:
+
+| | passed | commit messages | total |
+|---|---|---|---|
+| Aider → llama.cpp | 2/2 fixes correct, both tasks hit the 20 min limit | 10+ min, then retried | (stopped) |
+| Aider → localagent (default) | **3/3** | **7–12 s** each, e.g. `fix: correct paginate() to use 1-based page indexing` | **5.2 min** |
+
+localagent turns thinking off for that request and caps its length, and stops the model when an
+app gives up on a request. A 3-task check, not the full suite; `doctor` also shows that about half
+of Aider's time is the model thinking before it answers, which is the model's choice, not a fault.
+
 **Ollama** (OpenCode 2.3, same model as `qwen3.5:4b`, Ollama 0.40, iGPU on, 20k context)
 
 | | passed | median per task | total |
