@@ -6,7 +6,7 @@ and a hidden pytest file (never visible to the agent) grades the result.
     python bench/run.py --label base --base-url http://127.0.0.1:8080/v1 --model qwen
     python bench/run.py --label fixed --base-url http://127.0.0.1:4747/v1 --model qwen
 
-Harnesses: OpenCode (`opencode run`), Hermes (`hermes chat -q`), Aider (`aider --message`), Qwen Code (`qwen --yolo`) and Claude Code
+Harnesses: OpenCode (`opencode run`), Hermes (`hermes chat -q`), Aider (`aider --message`), Qwen Code (`qwen --yolo`), Cline (`cline -y`) and Claude Code
 (`claude -p`, Anthropic Messages API; --base-url is the server root). Each run
 gets its own config and data dirs, so your own setup is never touched.
 Hermes needs a server context of at least 64K (its own minimum).
@@ -147,6 +147,20 @@ def qwen_env(home: Path) -> dict:
     return env
 
 
+def cline_env(home: Path, cline: list, base_url: str, model: str) -> tuple[dict, list]:
+    """Cline CLI with its own config and data dirs, pointed at base_url as an
+    OpenAI-compatible provider, telemetry off. Returns (env, extra args for each run)."""
+    user, cfg, data = home / "userhome", home / "config", home / "data"
+    for d in (user, cfg, data):
+        d.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env.update({"HOME": str(user), "USERPROFILE": str(user), "CLINE_TELEMETRY_DISABLED": "1"})
+    dirs = ["--config", str(cfg), "--data-dir", str(data)]
+    subprocess.run([*cline, "auth", "-p", "openai", "-k", "local", "-m", model, "-b", base_url, *dirs],
+                   env=env, capture_output=True, text=True, check=True)
+    return env, dirs
+
+
 CLAUDE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(python:*)", "Bash(python -m pytest:*)",
                 "Bash(pytest:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(find:*)"]
 
@@ -176,13 +190,14 @@ def main() -> None:
     p.add_argument("--label", required=True)
     p.add_argument("--base-url", required=True, help="OpenAI-compatible base URL, e.g. http://127.0.0.1:4747/v1")
     p.add_argument("--model", required=True)
-    p.add_argument("--harness", choices=["opencode", "hermes", "claude", "aider", "qwen"], default="opencode")
+    p.add_argument("--harness", choices=["opencode", "hermes", "claude", "aider", "qwen", "cline"], default="opencode")
     p.add_argument("--claude", default="claude", help="path to the claude binary")
     p.add_argument("--env", action="append", default=[], help="extra KEY=VALUE for the agent's environment")
     p.add_argument("--claude-arg", action="append", default=[], help="extra argument for claude, e.g. --exclude-dynamic-system-prompt-sections")
     p.add_argument("--opencode", default="opencode", help="path to the opencode binary")
     p.add_argument("--aider", default="aider", help="aider command")
     p.add_argument("--qwen", default="qwen", help="Qwen Code command")
+    p.add_argument("--cline", default="cline", help="Cline CLI command")
     p.add_argument("--aider-commits", action="store_true",
                    help="let Aider commit its edits as it does by default (it then asks the model for commit messages)")
     p.add_argument("--hermes", default="hermes", help="hermes command, e.g. 'python -m hermes_cli.main'")
@@ -205,6 +220,9 @@ def main() -> None:
         env = aider_env(out / "_aider_home", a.base_url)
     elif a.harness == "qwen":
         env = qwen_env(out / "_qwen_home")
+    elif a.harness == "cline":
+        cline = shlex.split(a.cline, posix=os.name != "nt")
+        env, cline_dirs = cline_env(out / "_cline_home", cline, a.base_url, a.model)
     else:
         env = hermes_env(out / "_hermes_home", a.base_url, a.model, a.ctx)
     env.update(kv.split("=", 1) for kv in a.env)
@@ -251,6 +269,9 @@ def main() -> None:
                 cmd = [*shlex.split(a.qwen, posix=os.name != "nt"), prompt, "--yolo", "--auth-type", "openai",
                        "--openai-base-url", a.base_url, "--openai-api-key", "local", "-m", a.model,
                        "--output-format", "stream-json"]
+            elif a.harness == "cline":
+                cmd = [*cline, "-y", "--json", "-c", str(ws), *cline_dirs,
+                       "-P", "openai-compatible", "-m", a.model, prompt]
             else:
                 cmd = [*shlex.split(a.hermes, posix=os.name != "nt"), "chat", "-q", prompt, "--yolo", "--format", "stream-json"]
             # Some harnesses (OpenCode 2.x) take the project dir from $PWD, not the process cwd.
