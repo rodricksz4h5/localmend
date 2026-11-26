@@ -184,7 +184,7 @@ def run(url: str, model: str | None = None, client: httpx.Client | None = None, 
                          {"role": "user", "content": "Say ok again."}])
     if st >= 400 and sysmerge.REJECTED.search(raw):
         problem("chat template: the model only accepts a system message at the start, and apps such as "
-                "Claude Code send more later on. Every such request fails (HTTP %d)." % st,
+                "Claude Code and Codex CLI send more later on. Every such request fails (HTTP %d)." % st,
                 "run your app through `localagent serve` (it moves later system messages into the "
                 "conversation), or use a patched chat template. Claude Code alone: a Claude model name, "
                 "e.g. ANTHROPIC_MODEL=claude-sonnet-4-5, also avoids it.")

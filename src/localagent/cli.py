@@ -107,6 +107,12 @@ def report(a) -> None:
             t = s.timings or {}
             read, cached = t.get("prompt_n", "?"), t.get("cache_n", "?")
             calls, text = [c["name"] for c in s.tool_calls.values()], s.content
+        elif "/responses" in path:  # OpenAI Responses API (Codex CLI)
+            from . import responses
+            s = responses.summarize(r.get("response", ""))
+            t = s.timings or {}
+            read, cached = t.get("prompt_n", "?"), t.get("cache_n", "?")
+            calls, text = [c["name"] for c in s.tool_calls.values()], s.content
         elif "/messages" in path:   # Anthropic Messages API (Claude Code)
             u = anthropic.usage(r.get("response", ""))
             read, cached = u.get("input_tokens", "?"), u.get("cache_read_input_tokens", "?")

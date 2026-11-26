@@ -127,3 +127,16 @@ def test_doctor_flags_unverified_finish_in_codex_trace(tmp_path):
     p = tmp_path / "t.jsonl"
     p.write_text(json.dumps(rec), encoding="utf-8")
     assert "PROBLEM unverified finish: 1" in "\n".join(diagnose(load(str(p))))
+
+
+def test_report_lists_codex_requests(tmp_path, capsys):
+    from types import SimpleNamespace
+    from localagent.cli import report
+    call = {"type": "function_call", "name": "shell_command", "arguments": "{}"}
+    rec = {"path": "/v1/responses", "total_s": 2.5, "fixes": ["sysmerge"], "request": codex_request(),
+           "response": sse(completed([call], {"prompt_n": 7, "cache_n": 90}))}
+    p = tmp_path / "t.jsonl"
+    p.write_text(json.dumps(rec), encoding="utf-8")
+    report(SimpleNamespace(trace=str(p)))
+    out = capsys.readouterr().out
+    assert "read=     7 cached=    90" in out and "sysmerge" in out and "shell_command" in out
