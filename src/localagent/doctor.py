@@ -128,17 +128,19 @@ def _same(a: str, b: str) -> bool:
 
 def count_sessions(agent: list[Req]) -> int:
     """A request continues an earlier one if it still contains that request's latest
-    user message. (The first user message is no good: Aider opens every session with
-    the same example exchange.)"""
-    lasts: list[str] = []
+    user message, plus one of its earlier ones when it had any. (The first user message
+    alone is no good: Aider opens every session with the same example exchange. The
+    last alone is no good either: Cline ends every session with the same reminder.)"""
+    seen: list[tuple] = []
     n = 0
     for r in agent:
         if not r.users:
             continue
-        if not any(_same(u, q) for u in r.users for q in lasts):
+        has = lambda q: any(_same(u, q) for u in r.users)
+        if not any(has(p[-1]) and (len(p) == 1 or any(has(q) for q in p[:-1])) for p in seen):
             n += 1
-        if r.users[-1] not in lasts:
-            lasts.append(r.users[-1])
+        if r.users not in seen:
+            seen.append(r.users)
     return n or len({r.first_user for r in agent})
 
 

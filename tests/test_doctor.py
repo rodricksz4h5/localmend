@@ -158,6 +158,21 @@ def test_sessions_that_open_with_the_same_example_are_told_apart(tmp_path):
     assert "3 requests, 2 sessions" in out
 
 
+def test_sessions_that_end_with_the_same_reminder_are_told_apart(tmp_path):
+    """Cline ends every session's messages with the same fixed reminder."""
+    remind = {"role": "user", "content": "[SYSTEM] This run is not complete until you call a finishing tool."}
+    def cline(task, n):
+        steps = tuple(m for i in range(n) for m in ({"role": "assistant", "content": f"step {i}"},
+                                                    {"role": "user", "content": f"result {i}"}))
+        return rec("You are Cline.", task, sse("ok"), extra_msgs=steps + (remind,))
+    recs = [cline("Fix the failing test in shop/discount.py, do not change the tests.", 0),
+            cline("Fix the failing test in shop/discount.py, do not change the tests.", 1),
+            cline("Implement parse() in config.py as described in its docstring, please.", 0),
+            cline("Implement parse() in config.py as described in its docstring, please.", 1)]
+    out = "\n".join(diagnose(load(write(tmp_path, recs))))
+    assert "4 requests, 2 sessions" in out
+
+
 def test_reports_time_spent_thinking(tmp_path):
     def thinking(n):
         delta = {"reasoning_content": "x" * 300 * n, "content": "x" * 100}
