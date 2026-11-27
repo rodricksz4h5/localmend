@@ -26,6 +26,49 @@ def port_in_use(host: str, port: int) -> bool:
         return s.connect_ex((host, port)) == 0
 
 
+def trace_dir() -> str:
+    """Where --observe keeps its traces: a per-user folder, never the project folder.
+    A trace holds full prompts, code and answers; in the current folder it could end
+    up in a git commit or a shared folder by accident."""
+    import os
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    elif sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Application Support")
+    else:
+        base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "localagent", "traces")
+
+
+def new_trace_path() -> str:
+    """A fresh file per run, in a folder only this user can read (Linux/Mac)."""
+    import os
+    import time
+    d = trace_dir()
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return os.path.join(d, time.strftime("trace-%Y%m%d-%H%M%S.jsonl"))
+
+
+def latest_trace() -> str | None:
+    import os
+    d = trace_dir()
+    try:
+        names = [n for n in os.listdir(d) if n.startswith("trace-") and n.endswith(".jsonl")]
+    except OSError:
+        return None
+    return os.path.join(d, max(names)) if names else None
+
+
+def _trace_arg(a, cmd: str) -> None:
+    """`doctor`/`report` with no file: the newest --observe trace."""
+    if a.trace:
+        return
+    a.trace = latest_trace()
+    if a.trace is None:
+        sys.exit(f"localagent {cmd}: no traces yet in {trace_dir()}. Record one with `localagent serve --observe`, "
+                 "use your agent for a few tasks, then stop it with Ctrl+C.")
+
+
 def serve(a) -> None:
     import uvicorn
 
@@ -36,7 +79,7 @@ def serve(a) -> None:
 
     if a.observe:
         a.no_prefix = a.no_verify = a.no_sidecalls = a.no_think_flag = True
-        a.trace = a.trace or "localagent-trace.jsonl"
+        a.trace = a.trace or new_trace_path()
     from .upstream import base_url
     s = Settings(upstream=base_url(a.upstream), prefix=not a.no_prefix, learn=not a.no_learn,
                  verify=not a.no_verify, sidecalls=not a.no_sidecalls, think_flag=not a.no_think_flag,
@@ -92,6 +135,7 @@ def report(a) -> None:
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _trace_arg(a, "report")
     import os
     if not os.path.exists(a.trace):
         sys.exit(f"localagent report: no trace at {a.trace}. Record one with `localagent serve --trace FILE` "
@@ -146,6 +190,7 @@ def doctor(a) -> None:
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _trace_arg(a, "doctor")
     import os
     if not os.path.exists(a.trace):
         sys.exit(f"localagent doctor: no trace at {a.trace}. Record one with `localagent serve --observe`, "
@@ -172,7 +217,8 @@ def main(argv=None) -> None:
     sp.add_argument("--trace", help="write a JSONL trace of every exchange to this file")
     sp.add_argument("--quiet", action="store_true", help="don't print a line per request")
     sp.add_argument("--observe", action="store_true",
-                    help="all fixes off, just record a trace (default localagent-trace.jsonl) for `localagent doctor`")
+                    help="all fixes off, just record a trace for `localagent doctor` (saved in your user data folder, "
+                         "not the project; --trace FILE to choose)")
     sp.add_argument("--no-prefix", action="store_true", help="disable the prefix stabilizer")
     sp.add_argument("--no-learn", action="store_true", help="only use known patterns, don't learn volatile regions")
     sp.add_argument("--no-verify", action="store_true", help="disable the verify guard")
@@ -183,10 +229,10 @@ def main(argv=None) -> None:
                     help="don't fold later system messages into the conversation when the server rejects them")
     sp.set_defaults(fn=serve)
     rp = sub.add_parser("report", help="summarise a trace file")
-    rp.add_argument("trace")
+    rp.add_argument("trace", nargs="?", help="trace file (default: the newest --observe trace)")
     rp.set_defaults(fn=report)
     dp = sub.add_parser("doctor", help="explain where an agent's time went, from a trace")
-    dp.add_argument("trace")
+    dp.add_argument("trace", nargs="?", help="trace file (default: the newest --observe trace)")
     dp.set_defaults(fn=doctor)
     a = p.parse_args(argv)
     a.fn(a)

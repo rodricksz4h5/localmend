@@ -509,10 +509,16 @@ PROBLEM thinking: the app's `think: false` is ignored, so the model thinks anywa
 actually does with it:
 
 ```bash
-localagent serve --observe          # all fixes off, records localagent-trace.jsonl
+localagent serve --observe          # all fixes off, records a trace
 # ... use your agent normally for a few tasks, then stop with Ctrl+C: the report prints ...
-localagent doctor localagent-trace.jsonl   # the same report again, any time
+localagent doctor                   # the same report again, any time (newest trace)
 ```
+
+A trace holds your full prompts, code and the model's answers, so `--observe` saves it in
+your own user folder, never in the project you're working in (where it could be committed by
+accident): `%LOCALAPPDATA%\localagent\traces` on Windows, `~/Library/Application Support/localagent/traces`
+on macOS, `~/.local/share/localagent/traces` on Linux. One file per run; on Linux and macOS
+only you can read them. `--trace FILE` picks the file yourself.
 
 ```
 151 requests, 12 sessions, 92.1 min of model time

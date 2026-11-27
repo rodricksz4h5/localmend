@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from localagent.doctor import diagnose, first_diff, load
 
 TOOLS = [{"type": "function", "function": {"name": n}} for n in ("bash", "edit")]
@@ -240,3 +242,41 @@ def test_local_apps_and_extensions_pass_the_origin_check():
         assert local_origin(ok), ok
     for bad in ("null", "https://evil.example", "http://localhost.evil.example", "file://", "http://127.0.0.1.nip.io"):
         assert not local_origin(bad), bad
+
+
+def test_observe_trace_goes_to_user_folder_not_cwd(monkeypatch, tmp_path):
+    import localagent.cli as cli
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(cli.os.path, "expanduser", lambda p: p.replace("~", str(tmp_path / "home")), raising=False) \
+        if hasattr(cli, "os") else None
+    monkeypatch.chdir(tmp_path)
+    seen = {}
+    monkeypatch.setattr(cli, "port_in_use", lambda h, p: False)
+    import uvicorn
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: None)
+    import localagent.server as server
+    real = server.build_app
+    monkeypatch.setattr(server, "build_app", lambda s, **kw: seen.setdefault("s", s) and real(s, **kw))
+    cli.main(["serve", "--observe"])
+    path = seen["s"].trace_path
+    assert path.startswith(cli.trace_dir()) and not path.startswith(str(tmp_path / "trace-"))
+    assert not list(tmp_path.glob("*.jsonl"))          # nothing written in the project folder
+
+
+def test_doctor_without_file_reads_newest_trace(monkeypatch, tmp_path, capsys):
+    import localagent.cli as cli
+    d = tmp_path / "traces"
+    monkeypatch.setattr(cli, "trace_dir", lambda: str(d))
+    with pytest.raises(SystemExit) as e:          # none recorded yet: says how to record one
+        cli.main(["doctor"])
+    assert "--observe" in str(e.value)
+    d.mkdir()
+    (d / "trace-20260101-000000.jsonl").write_text("", encoding="utf-8")
+    (d / "trace-20261127-120000.jsonl").write_text("", encoding="utf-8")
+    seen = {}
+    import localagent.doctor as doc
+    monkeypatch.setattr(doc, "load", lambda p: seen.setdefault("p", p) and [])
+    monkeypatch.setattr(doc, "diagnose", lambda reqs: [])
+    cli.main(["doctor"])
+    assert seen["p"].endswith("trace-20261127-120000.jsonl")
