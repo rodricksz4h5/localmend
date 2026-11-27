@@ -49,7 +49,7 @@ class StrictTemplate:
         self.seen = []
 
     def __call__(self, request):
-        if request.url.path in ("/api/version", "/props"):
+        if request.url.path in ("/api/version", "/props", "/api/v0/models"):
             return httpx.Response(404)
         body = json.loads(request.content)
         self.seen.append(body)
@@ -85,7 +85,7 @@ def test_chat_completions_too():
 
 def test_other_errors_are_passed_back_unchanged():
     def fail(request):
-        if request.url.path in ("/api/version", "/props"):
+        if request.url.path in ("/api/version", "/props", "/api/v0/models"):
             return httpx.Response(404)
         return httpx.Response(400, json={"error": {"message": "context too long"}})
     c = TestClient(build_app(Settings(upstream="http://up"), transport=httpx.MockTransport(fail)))

@@ -270,10 +270,12 @@ hangs up and sends the request again:
   (~190 s) and hits the limit once; in the run above the server was already warm. Allowing for
   that it is about 1.4x faster.
 - On llama.cpp the timeouts themselves cost little: the server keeps what it had read and the retry
-  carries on (raising FCC's timeout to 900 s alone: 17.2 min). A server that can't keep a half-read
-  prompt starts over on every retry and may never answer, which may be what FCC users report with
-  LM Studio ([FCC #735](https://github.com/Alishahryar1/free-claude-code/issues/735)); not measured.
-  `doctor` now reports such timeouts, with the setting to raise.
+  carries on (raising FCC's timeout to 900 s alone: 17.2 min). LM Studio 0.4.29 keeps it too, in
+  2k-token steps, but on this laptop it read long prompts at only 42–59 tokens/s: an 18k-token prompt
+  took 338 s, so FCC hangs up and retries several times before the first word, and on a slower machine
+  its 5 attempts can run out. That fits what FCC users report with LM Studio
+  ([FCC #735](https://github.com/Alishahryar1/free-claude-code/issues/735)); the full FCC run on LM
+  Studio is not measured yet. `doctor` now reports such timeouts, with the setting to raise.
 - verify on (the default) took 19.8 min here: its checks cost time on three easy tasks that passed
   anyway. One run per configuration; the first two runs used a 64k context, the last a 32k one.
 
@@ -474,7 +476,10 @@ launchctl setenv OLLAMA_CONTEXT_LENGTH 32768    # then quit and reopen Ollama
 
 No `OLLAMA_IGPU_ENABLE` there: on Apple Silicon Ollama uses the GPU by itself. LM Studio and
 `mlx_lm.server` also speak the OpenAI API, so localagent can sit in front of them too
-(prefix, verify, sidecalls and sysmerge work on any such server; not measured there yet).
+(`--upstream http://127.0.0.1:1234` for LM Studio). On LM Studio 0.4.29 (Windows, tested with `check`
+and single requests, no agent run yet): it accepts a late system message, ignores the usual
+no-thinking switch but honours `reasoning_effort: "none"`, which localagent sends to it; `check`
+reads its loaded context size.
 
 Each request prints one line: time, prompt tokens read vs reused, thinking length, and
 which fixes fired (`--quiet` turns this off).

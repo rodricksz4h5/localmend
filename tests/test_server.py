@@ -31,7 +31,7 @@ class FakeUpstream:
         if request.url.path == "/api/ps":
             self.seen.pop()
             return httpx.Response(200, json={"models": [{"name": "m", "size_vram": self.vram}]})
-        if request.url.path in ("/api/version", "/props"):
+        if request.url.path in ("/api/version", "/props", "/api/v0/models"):
             self.seen.pop()
             if self.kind == "ollama" and request.url.path == "/api/version":
                 return httpx.Response(200, json={"version": "0.40.16"})
@@ -394,7 +394,7 @@ def test_llama_server_still_loading_is_detected_once_ready():
         ready = False
 
         def __call__(self, request):
-            if request.url.path in ("/api/version", "/props") and not self.ready:
+            if request.url.path in ("/api/version", "/props", "/api/v0/models") and not self.ready:
                 return httpx.Response(503, json={"error": {"message": "Loading model"}})
             return super().__call__(request)
 

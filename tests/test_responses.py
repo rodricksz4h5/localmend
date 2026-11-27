@@ -85,7 +85,7 @@ class StrictResponses:
         self.seen = []
 
     def __call__(self, request):
-        if request.url.path in ("/api/version", "/props"):
+        if request.url.path in ("/api/version", "/props", "/api/v0/models"):
             return httpx.Response(404)
         body = json.loads(request.content)
         self.seen.append(body)

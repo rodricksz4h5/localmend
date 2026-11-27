@@ -7,6 +7,7 @@ the output cap is spent on reasoning and the answer comes back empty.
 Measured (Qwen3.5-4B, title request):
   llama.cpp: chat_template_kwargs.enable_thinking=false  OK; reasoning_effort="none"  OK
   Ollama:    chat_template_kwargs                     ignored; reasoning_effort="none"  OK
+  LM Studio: chat_template_kwargs                     ignored; reasoning_effort="none"  OK (0.4.29)
 vLLM/SGLang read chat_template_kwargs; some vLLM versions reject reasoning_effort
 "none", so it is only sent to servers known to accept it.
 """
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import httpx
 
-LLAMACPP, OLLAMA, OTHER = "llama.cpp", "ollama", "other"
+LLAMACPP, OLLAMA, LMSTUDIO, OTHER = "llama.cpp", "ollama", "lm studio", "other"
 
 
 def base_url(url: str) -> str:
@@ -31,11 +32,14 @@ async def detect(client: httpx.AsyncClient) -> str | None:
     error, e.g. llama-server returns 503 while it is still loading the model:
     remembering "other" then would lose the no-thinking switch for the whole run."""
     unsure = False
-    for path, kind, key in (("/api/version", OLLAMA, "version"), ("/props", LLAMACPP, "default_generation_settings")):
+    for path, kind, key in (("/api/version", OLLAMA, "version"), ("/props", LLAMACPP, "default_generation_settings"),
+                            ("/api/v0/models", LMSTUDIO, "data")):
         try:
             r = await client.get(path, timeout=5)
         except httpx.HTTPError:
             unsure = True
+            continue
+        except Exception:           # a probe must never break a request: treat it as "not this kind"
             continue
         if r.status_code >= 500:
             unsure = True
@@ -50,7 +54,7 @@ async def detect(client: httpx.AsyncClient) -> str | None:
 
 def thinking_off(req: dict, kind: str) -> None:
     req["chat_template_kwargs"] = {**(req.get("chat_template_kwargs") or {}), "enable_thinking": False}
-    if kind in (LLAMACPP, OLLAMA):
+    if kind in (LLAMACPP, OLLAMA, LMSTUDIO):
         req["reasoning_effort"] = "none"
 
 

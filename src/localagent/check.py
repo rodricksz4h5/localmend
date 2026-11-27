@@ -50,11 +50,15 @@ class Server:
 
 
 def _detect(s: Server) -> str:
-    if isinstance(s.get("/api/version"), dict):
+    v = s.get("/api/version")
+    if isinstance(v, dict) and "version" in v:       # LM Studio answers this path with an error object
         return upstream.OLLAMA
     props = s.get("/props")
     if isinstance(props, dict) and "default_generation_settings" in props:
         return upstream.LLAMACPP
+    models = s.get("/api/v0/models")
+    if isinstance(models, dict) and isinstance(models.get("data"), list):
+        return upstream.LMSTUDIO
     return upstream.OTHER
 
 
@@ -76,6 +80,11 @@ def _context(s: Server) -> int | None:
         for m in (s.get("/api/ps") or {}).get("models") or []:
             if m.get("context_length"):
                 return int(m["context_length"])
+    if s.kind == upstream.LMSTUDIO:
+        loaded = [m for m in (s.get("/api/v0/models") or {}).get("data") or []
+                  if isinstance(m, dict) and m.get("state") == "loaded" and m.get("loaded_context_length")]
+        m = next((m for m in loaded if m.get("id") == s.model), loaded[0] if loaded else None)
+        return int(m["loaded_context_length"]) if m else None
     return None
 
 
@@ -128,7 +137,9 @@ def run(url: str, model: str | None = None, client: httpx.Client | None = None, 
     ctx = _context(s)
     if ctx and ctx < MIN_CTX:
         fix = ("set OLLAMA_CONTEXT_LENGTH=32768 and restart Ollama (or raise it in the app's Settings)"
-               if s.kind == upstream.OLLAMA else "start the server with a bigger context, e.g. llama-server -c 32768")
+               if s.kind == upstream.OLLAMA else
+               "load the model with a bigger context: in LM Studio's load settings, or `lms load <model> -c 32768`"
+               if s.kind == upstream.LMSTUDIO else "start the server with a bigger context, e.g. llama-server -c 32768")
         problem(f"context: {ctx:,} tokens. Coding agents send 10-22k tokens per request before any work, so "
                 "the prompt gets cut or the agent runs out of room.", fix)
     elif ctx:

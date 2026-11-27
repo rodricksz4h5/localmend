@@ -99,7 +99,7 @@ def test_learns_other_changing_parts_too():
 
 def upstream(seen):
     def handle(request):
-        if request.url.path in ("/api/version", "/props"):
+        if request.url.path in ("/api/version", "/props", "/api/v0/models"):
             return httpx.Response(404)
         seen.append(json.loads(request.content))
         return httpx.Response(200, stream=httpx.ByteStream(b"data: {}\n\n"), headers={"content-type": "text/event-stream"})
@@ -147,7 +147,7 @@ class Upstream:
         self.seen = []
 
     def __call__(self, request):
-        if request.url.path in ("/api/version", "/props"):
+        if request.url.path in ("/api/version", "/props", "/api/v0/models"):
             return httpx.Response(404)
         self.seen.append(json.loads(request.content))
         a = self.answers.pop(0)
