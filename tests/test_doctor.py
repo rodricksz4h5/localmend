@@ -208,3 +208,17 @@ def test_timeout_with_a_server_that_kept_the_half_read_prompt_says_little_was_lo
     again = rec("Stable prompt.", "task", sse(tool="bash", timings={"prompt_n": 2600, "cache_n": 10800}), total=60)
     out = "\n".join(diagnose(load(write(tmp_path, [cut, again, rec("Stable prompt.", "task", sse("Done."))]))))
     assert "PROBLEM timeout: 1" in out and "little was lost" in out and "min of waiting" not in out
+
+
+def test_crafted_trace_neither_crashes_nor_reaches_the_terminal_raw(tmp_path, capsys):
+    """Security review: control sequences in `fixes`, and non-object lines, from a shared trace."""
+    from types import SimpleNamespace
+    from localagent.cli import report
+    evil = {**rec("Stable prompt.", "task", sse("Done.")), "fixes": ["\x1b]0;PWNED\x07\x1b[2J", 3], "server": "\x1b[31m"}
+    p = tmp_path / "t.jsonl"
+    p.write_text("\n".join(["null", "1", '"x"', "[]", json.dumps({"path": 5}), json.dumps({**evil, "request": {"messages": [1, "x"]}}),
+                            json.dumps(evil)]), encoding="utf-8")
+    out = "\n".join(diagnose(load(str(p))))
+    report(SimpleNamespace(trace=str(p)))
+    printed = out + capsys.readouterr().out
+    assert "\x1b" not in printed and "\x07" not in printed and "#  1" in printed

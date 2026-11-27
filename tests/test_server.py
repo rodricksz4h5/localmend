@@ -493,3 +493,23 @@ def test_requests_from_other_web_pages_are_refused_before_any_work(tmp_path):
     assert local_origin("http://localhost:3000") and local_origin("http://127.0.0.1:8080") and local_origin("http://[::1]:5173")
     assert c.get("/v1/models", headers={"origin": "http://localhost:3000"}).status_code == 404   # a local web app gets through
     assert seen == ["/v1/models"]
+
+
+def test_odd_values_from_server_or_app_break_nothing(tmp_path):
+    """Security review: a string token count or non-object timings from the server must not
+    lose the trace record; non-object messages from the app must not give a 500."""
+    trace = tmp_path / "t.jsonl"
+    odd = ('data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],'
+           '"timings":{"prompt_n":"\u001b[2J","cache_n":[1]}}\n\ndata: {"timings":"x","choices":[]}\n\ndata: [DONE]\n\n')
+
+    def up(request):
+        if request.url.path in ("/api/version", "/props", "/api/v0/models"):
+            return httpx.Response(404)
+        return httpx.Response(200, stream=httpx.ByteStream(odd.encode()), headers={"content-type": "text/event-stream"})
+    c = TestClient(build_app(Settings(upstream="http://up", trace_path=str(trace)), transport=httpx.MockTransport(up)))
+    tools = [{"type": "function", "function": {"name": "bash"}}]
+    for msgs in ([{"role": "user", "content": "hi"}], [1, {"role": "user", "content": "hi"}], ["x"], []):
+        r = c.post("/v1/chat/completions", json={"model": "m", "stream": True, "tools": tools, "messages": msgs})
+        assert r.status_code == 200, msgs
+    # the two well-formed ones are traced despite the odd numbers; the malformed ones went through untouched
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 2

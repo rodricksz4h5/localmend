@@ -11,7 +11,9 @@ from .sse import Summary
 def _text(content) -> str:
     if isinstance(content, str):
         return content
-    return "".join(p.get("text", "") for p in content or [] if isinstance(p, dict))
+    if not isinstance(content, list):
+        return ""
+    return "".join(p["text"] for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
 
 
 def to_chat(req: dict) -> dict:
@@ -52,8 +54,13 @@ def to_chat(req: dict) -> dict:
     return out
 
 
-def _from_response(resp: dict, s: Summary) -> None:
-    for item in resp.get("output") or []:
+def _from_response(resp, s: Summary) -> None:
+    if not isinstance(resp, dict):
+        return
+    output = resp.get("output")
+    for item in output if isinstance(output, list) else []:
+        if not isinstance(item, dict):
+            continue
         kind = item.get("type")
         if kind == "message":
             s.content += _text(item.get("content"))
@@ -64,7 +71,7 @@ def _from_response(resp: dict, s: Summary) -> None:
             s.tool_calls[len(s.tool_calls)] = {
                 "name": item.get("name") or ("shell" if kind == "local_shell_call" else ""),
                 "arguments": args if isinstance(args, str) else json.dumps(args or {})}
-    s.usage = resp.get("usage") or s.usage
+    s.usage = resp.get("usage") if isinstance(resp.get("usage"), dict) else s.usage
     if resp.get("status") == "completed":
         s.finish = "tool_calls" if s.tool_calls else "stop"
     elif resp.get("status"):
@@ -81,7 +88,7 @@ def summarize(raw: bytes | str) -> Summary:
         except ValueError:
             return s
         _from_response(j, s)
-        s.timings = j.get("timings")
+        s.timings = j.get("timings") if isinstance(j, dict) and isinstance(j.get("timings"), dict) else None
         return s
     done = False
     for line in text.splitlines():
@@ -91,16 +98,20 @@ def summarize(raw: bytes | str) -> Summary:
             j = json.loads(line[5:].strip())
         except ValueError:
             continue
+        if not isinstance(j, dict):
+            continue
         kind = j.get("type", "")
         if kind in ("response.completed", "response.incomplete", "response.failed"):
             s.content, s.reasoning, s.tool_calls = "", "", {}
             _from_response(j.get("response") or {}, s)
-            s.timings = j.get("timings") or (j.get("response") or {}).get("timings") or s.timings
+            resp = j.get("response") if isinstance(j.get("response"), dict) else {}
+            t = j.get("timings") or resp.get("timings")
+            s.timings = t if isinstance(t, dict) else s.timings
             done = True
         elif not done and kind == "response.output_text.delta":
-            s.content += j.get("delta") or ""
+            s.content += j["delta"] if isinstance(j.get("delta"), str) else ""
         elif not done and kind in ("response.reasoning_text.delta", "response.reasoning_summary_text.delta"):
-            s.reasoning += j.get("delta") or ""
+            s.reasoning += j["delta"] if isinstance(j.get("delta"), str) else ""
     return s
 
 

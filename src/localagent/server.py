@@ -52,6 +52,20 @@ def _resp_headers(h) -> dict:
 LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 
 
+def _well_formed(req: dict, key: str) -> bool:
+    """The fixes read `key` (messages / input) as a list of objects and `tools` as a list:
+    anything else goes to the server untouched instead of crashing a fix."""
+    items, tools = req.get(key), req.get("tools")
+    ok_items = items is None or isinstance(items, str) or (
+        isinstance(items, list) and all(isinstance(m, dict) for m in items))
+    return ok_items and (tools is None or isinstance(tools, list))
+
+
+def _n(v) -> str:
+    """A token count from the server, for the log line: never raises, prints no control codes."""
+    return f"{v:,}" if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"
+
+
 def local_origin(origin: str) -> bool:
     """True for a page served from this machine (http(s)://localhost, 127.0.0.1 or [::1],
     any port). "null" (sandboxed frames, file://) and everything else is not."""
@@ -197,8 +211,8 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             req = json.loads(raw)
         except ValueError:
             return await passthrough(request)
-        if not isinstance(req, dict):
-            return await passthrough(request)
+        if not isinstance(req, dict) or not _well_formed(req, "messages"):
+            return await passthrough(request)     # no fixes; the server answers with its own error
         original = copy.deepcopy(req) if trace.enabled else None
         kind_now = await server_type()     # once per request: detection can take seconds
         fixes: list[str] = []
@@ -233,10 +247,10 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             t = s.timings or {}
             parts = [f"#{num}", f"{time.time() - t0:6.1f}s"]
             if t.get("prompt_n") is not None:
-                parts.append(f"prompt read {t['prompt_n']:,}" +
-                             (f", reused {t['cache_n']:,}" if t.get("cache_n") is not None else ""))
+                parts.append(f"prompt read {_n(t['prompt_n'])}" +
+                             (f", reused {_n(t['cache_n'])}" if t.get("cache_n") is not None else ""))
             elif (s.usage or {}).get("prompt_tokens") is not None:
-                parts.append(f"prompt {s.usage['prompt_tokens']:,}")
+                parts.append(f"prompt {_n(s.usage['prompt_tokens'])}")
             if s.reasoning:
                 parts.append(f"thinking {len(s.reasoning):,} chars")
             parts.append("fixes: " + (", ".join(fixes) or "-"))
@@ -325,7 +339,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             req = json.loads(raw)
         except ValueError:
             return await passthrough(request)
-        if not isinstance(req, dict):
+        if not isinstance(req, dict) or not _well_formed(req, "messages"):
             return await passthrough(request)
         original = copy.deepcopy(req) if trace.enabled else None
         fixes: list[str] = []
@@ -356,7 +370,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         def record(status: int, body: bytes, extra: dict | None = None) -> None:
             u = anthropic.usage(body)
             if settings.log:
-                read = (f"prompt read {u.get('input_tokens', 0):,}, reused {u.get('cache_read_input_tokens', 0):,}  "
+                read = (f"prompt read {_n(u.get('input_tokens', 0))}, reused {_n(u.get('cache_read_input_tokens', 0))}  "
                         if u else "")
                 print(f"localagent: #{num}  {time.time() - t0:6.1f}s  {read}fixes: {', '.join(fixes) or '-'}",
                       file=sys.stderr, flush=True)
@@ -438,7 +452,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             req = json.loads(raw)
         except ValueError:
             req = None
-        if not isinstance(req, dict):
+        if not isinstance(req, dict) or not _well_formed(req, "input"):
             return await passthrough(request)
         original = copy.deepcopy(req) if trace.enabled else None
         fixes: list[str] = []
@@ -463,8 +477,8 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                 t = s.timings or {}
                 parts = [f"#{num}", f"{time.time() - t0:6.1f}s"]
                 if t.get("prompt_n") is not None:
-                    parts.append(f"prompt read {t['prompt_n']:,}" +
-                                 (f", reused {t['cache_n']:,}" if t.get("cache_n") is not None else ""))
+                    parts.append(f"prompt read {_n(t['prompt_n'])}" +
+                                 (f", reused {_n(t['cache_n'])}" if t.get("cache_n") is not None else ""))
                 if s.reasoning:
                     parts.append(f"thinking {len(s.reasoning):,} chars")
                 parts.append("fixes: " + (", ".join(fixes) or "-"))

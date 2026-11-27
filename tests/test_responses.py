@@ -140,3 +140,13 @@ def test_report_lists_codex_requests(tmp_path, capsys):
     report(SimpleNamespace(trace=str(p)))
     out = capsys.readouterr().out
     assert "read=     7 cached=    90" in out and "sysmerge" in out and "shell_command" in out
+
+
+def test_summarize_survives_odd_json():
+    """Review finding: non-object JSON crashed doctor and lost the trace record."""
+    for raw in ['data: null\n\n', 'data: 1\n\n', json.dumps({"output": ["x"]}), json.dumps([1, 2]),
+                'data: ' + json.dumps({"type": "response.completed", "response": "x"}) + "\n\n",
+                'data: ' + json.dumps({"type": "response.output_text.delta", "delta": 5}) + "\n\n",
+                json.dumps({"output": [{"type": "message", "content": 7}], "usage": "x", "timings": 3})]:
+        R.summarize(raw)
+    assert R.to_chat({"input": [1, {"type": "message", "role": "user", "content": 3}], "tools": ["x"]})["messages"][0]["content"] == ""

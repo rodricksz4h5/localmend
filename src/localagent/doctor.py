@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 
 from . import checks, responses as resp_api
@@ -49,8 +50,17 @@ NO_TOOLS = hashlib.sha1(b"[]").hexdigest()[:8]
 
 def _text(c) -> str:
     if isinstance(c, list):
-        return "".join(p.get("text", "") for p in c if isinstance(p, dict))
-    return c or ""
+        return "".join(p["text"] for p in c if isinstance(p, dict) and isinstance(p.get("text"), str))
+    return c if isinstance(c, str) else ""
+
+
+_SAFE = re.compile(r"[^\w:.+ -]")
+
+
+def _safe(s) -> str:
+    """Fields printed as they are (fix names, server kind) can come from a crafted or
+    shared trace: no terminal control sequences."""
+    return _SAFE.sub("", str(s))[:60]
 
 
 def load(path: str) -> list[Req]:
@@ -60,40 +70,54 @@ def load(path: str) -> list[Req]:
             r = json.loads(line)
         except ValueError:
             continue
-        q = r.get("request")
-        if "/messages" in r.get("path", "") and isinstance(q, dict):
-            out.append(_load_anthropic(r, q))
+        if not isinstance(r, dict):
             continue
-        if "/responses" in r.get("path", "") and isinstance(q, dict):
-            # Codex CLI: read it as the chat completions request it amounts to
-            s, q = resp_api.summarize(r.get("response", "")), resp_api.to_chat(q)
-        elif "chat/completions" in r.get("path", "") and isinstance(q, dict):
-            s = summarize(r.get("response", ""))
-        else:
-            continue
-        t = s.timings or {}
-        msgs = q.get("messages") or []
-        system = next((_text(m.get("content")) for m in msgs if m.get("role") == "system"), "")
-        first_user = next((_text(m.get("content")) for m in msgs if m.get("role") == "user"), "")
-        side = sidecalls.classify(copy.deepcopy(q))
-        tools = q.get("tools") or []
-        held = r.get("held_answer") is not None
-        out.append(Req(
-            total_s=float(r.get("total_s") or 0),
-            prompt_n=int(t.get("prompt_n") or 0), cache_n=int(t.get("cache_n") or 0),
-            prompt_s=float(t.get("prompt_ms") or 0) / 1000,
-            gen_n=int(t.get("predicted_n") or 0), gen_s=float(t.get("predicted_ms") or 0) / 1000,
-            tools_key=hashlib.sha1(json.dumps([x.get("function", {}).get("name") for x in tools]).encode()).hexdigest()[:8],
-            system=system, first_user=first_user, side=side[0] if side else None,
-            unverified_final=held or (verify.should_arm(q) and s.is_final_answer),
-            fixes=r.get("fixes") or [], cut=checks.truncation(q, s), server=r.get("server") or "",
-            cache_known="cache_n" in t, sent_sig=r.get("sent_sig"), users=_users(msgs),
-            think_chars=len(s.reasoning or ""),
-            out_chars=len(s.reasoning or "") + len(s.content or "")
-            + sum(len(c.get("name") or "") + len(c.get("arguments") or "") for c in s.tool_calls.values()),
-            thought_anyway=len(s.reasoning) if q.get("think") is False else 0,
-            gave_up=_gave_up(r, not s.finish)))
+        try:
+            req = _load_one(r)
+        except (AttributeError, TypeError, ValueError, KeyError, IndexError):
+            continue        # a malformed record: skip it, read the rest
+        if req:
+            req.fixes = [_safe(f) for f in req.fixes] if isinstance(req.fixes, list) else []
+            req.server = _safe(req.server)
+            out.append(req)
     return out
+
+
+def _load_one(r: dict) -> Req | None:
+    q = r.get("request")
+    if isinstance(q, dict) and isinstance(q.get("messages"), list):
+        q["messages"] = [m for m in q["messages"] if isinstance(m, dict)]
+    if "/messages" in r.get("path", "") and isinstance(q, dict):
+        return _load_anthropic(r, q)
+    if "/responses" in r.get("path", "") and isinstance(q, dict):
+        # Codex CLI: read it as the chat completions request it amounts to
+        s, q = resp_api.summarize(r.get("response", "")), resp_api.to_chat(q)
+    elif "chat/completions" in r.get("path", "") and isinstance(q, dict):
+        s = summarize(r.get("response", ""))
+    else:
+        return None
+    t = s.timings or {}
+    msgs = q.get("messages") or []
+    system = next((_text(m.get("content")) for m in msgs if m.get("role") == "system"), "")
+    first_user = next((_text(m.get("content")) for m in msgs if m.get("role") == "user"), "")
+    side = sidecalls.classify(copy.deepcopy(q))
+    tools = q.get("tools") or []
+    held = r.get("held_answer") is not None
+    return Req(
+        total_s=float(r.get("total_s") or 0),
+        prompt_n=int(t.get("prompt_n") or 0), cache_n=int(t.get("cache_n") or 0),
+        prompt_s=float(t.get("prompt_ms") or 0) / 1000,
+        gen_n=int(t.get("predicted_n") or 0), gen_s=float(t.get("predicted_ms") or 0) / 1000,
+        tools_key=hashlib.sha1(json.dumps([x.get("function", {}).get("name") for x in tools]).encode()).hexdigest()[:8],
+        system=system, first_user=first_user, side=side[0] if side else None,
+        unverified_final=held or (verify.should_arm(q) and s.is_final_answer),
+        fixes=r.get("fixes") or [], cut=checks.truncation(q, s), server=r.get("server") or "",
+        cache_known="cache_n" in t, sent_sig=r.get("sent_sig"), users=_users(msgs),
+        think_chars=len(s.reasoning or ""),
+        out_chars=len(s.reasoning or "") + len(s.content or "")
+        + sum(len(c.get("name") or "") + len(c.get("arguments") or "") for c in s.tool_calls.values()),
+        thought_anyway=len(s.reasoning) if q.get("think") is False else 0,
+        gave_up=_gave_up(r, not s.finish))
 
 
 GAVE_UP_AFTER_S = 30

@@ -87,6 +87,7 @@ def check(a) -> None:
 
 
 def report(a) -> None:
+    from .doctor import _safe
     from .fixes import anthropic
 
     if hasattr(sys.stdout, "reconfigure"):
@@ -102,28 +103,42 @@ def report(a) -> None:
         except ValueError:          # e.g. the last line of a trace cut off mid-write
             continue
         path = r.get("path", "") if isinstance(r, dict) else ""
-        if "chat/completions" in path:
-            s = summarize(r.get("response", ""))
-            t = s.timings or {}
-            read, cached = t.get("prompt_n", "?"), t.get("cache_n", "?")
-            calls, text = [c["name"] for c in s.tool_calls.values()], s.content
-        elif "/responses" in path:  # OpenAI Responses API (Codex CLI)
-            from . import responses
-            s = responses.summarize(r.get("response", ""))
-            t = s.timings or {}
-            read, cached = t.get("prompt_n", "?"), t.get("cache_n", "?")
-            calls, text = [c["name"] for c in s.tool_calls.values()], s.content
-        elif "/messages" in path:   # Anthropic Messages API (Claude Code)
-            u = anthropic.usage(r.get("response", ""))
-            read, cached = u.get("input_tokens", "?"), u.get("cache_read_input_tokens", "?")
-            text, calls, _ = anthropic.text_of(r.get("response", ""))
-        else:
+        path = path if isinstance(path, str) else ""
+        try:
+            row = _report_row(r, path, anthropic)
+        except (AttributeError, TypeError, ValueError, KeyError):
+            continue            # a malformed record
+        if row is None:
             continue
+        read, cached, calls, text = row
         n += 1
-        print(f"#{n:>3} {r.get('total_s', 0):>7.1f}s  read={read:>6} cached={cached:>6}  "
-              f"fixes={','.join(r.get('fixes') or []) or '-':<14} calls={calls or '-'}  {text[:70]!r}")
+        fixes = ",".join(_safe(f) for f in (r.get("fixes") or []) if isinstance(r.get("fixes"), list))
+        print(f"#{n:>3} {float(r.get('total_s') or 0):>7.1f}s  read={_safe(read):>6} cached={_safe(cached):>6}  "
+              f"fixes={fixes or '-':<14} calls={calls or '-'}  {text[:70]!r}")
     if not n:
         print("No chat requests in this trace.")
+
+
+def _report_row(r: dict, path: str, anthropic):
+    """(prompt tokens read, reused, tool calls, answer) of one traced request, or None."""
+    if "chat/completions" in path:
+        s = summarize(r.get("response", ""))
+        t = s.timings or {}
+        read, cached = t.get("prompt_n", "?"), t.get("cache_n", "?")
+        calls, text = [c["name"] for c in s.tool_calls.values()], s.content
+    elif "/responses" in path:  # OpenAI Responses API (Codex CLI)
+        from . import responses
+        s = responses.summarize(r.get("response", ""))
+        t = s.timings or {}
+        read, cached = t.get("prompt_n", "?"), t.get("cache_n", "?")
+        calls, text = [c["name"] for c in s.tool_calls.values()], s.content
+    elif "/messages" in path:   # Anthropic Messages API (Claude Code)
+        u = anthropic.usage(r.get("response", ""))
+        read, cached = u.get("input_tokens", "?"), u.get("cache_read_input_tokens", "?")
+        text, calls, _ = anthropic.text_of(r.get("response", ""))
+    else:
+        return None
+    return read, cached, calls, text
 
 
 def doctor(a) -> None:
