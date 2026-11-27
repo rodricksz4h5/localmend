@@ -198,7 +198,7 @@ def test_app_timeout_and_resend_is_reported(tmp_path):
 def test_no_timeout_reported_for_short_or_not_resent_or_failed_requests(tmp_path):
     short = rec("Stable prompt.", "task", ":\n\n", total=5)                 # user pressed Esc quickly
     lone = rec("Stable prompt.", "other task", ":\n\n", total=200)          # never sent again
-    failed = {**rec("Stable prompt.", "task", "{}", total=200), "status": 500}  # the server refused it
+    failed = rec("Stable prompt.", "task", '{"error": {"code": 500, "message": "model failed to load"}}', total=45)
     recs = [short, rec("Stable prompt.", "task", sse("Done.")), failed, rec("Stable prompt.", "task", sse("Done.")), lone]
     assert "PROBLEM timeout" not in "\n".join(diagnose(load(write(tmp_path, recs))))
 

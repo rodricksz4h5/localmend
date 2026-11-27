@@ -32,7 +32,7 @@ def drop_billing_header(req: dict) -> bool:
             req["system"] = kept
             return True
     elif isinstance(system, str) and BILLING.match(system):
-        first, _, rest = system.partition("\n")
+        first, _, rest = system.lstrip().partition("\n")
         req["system"] = rest.lstrip("\n")
         return True
     return False

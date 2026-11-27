@@ -37,6 +37,8 @@ KNOWN_PATTERNS = [
 ANCHOR = 120          # chars of surrounding text used to locate a learned region
 MAX_REGION_FRAC = 0.2  # a "volatile region" must be a small part of the prompt
 MAX_REGIONS = 4
+MAX_LEARN_CHARS = 200_000   # learning skipped above these (cost, see _maybe_learn)
+MAX_LEARN_LINES = 2_000
 
 
 @dataclass
@@ -152,7 +154,7 @@ class PrefixStabilizer:
         from . import anthropic   # Claude Code's prompt, converted by a proxy such as Free Claude Code
         moved = []
         if anthropic.BILLING.match(system):     # changes every session; a local model has no use for it
-            system = system.partition("\n")[2].lstrip("\n")
+            system = system.lstrip().partition("\n")[2].lstrip("\n")
         system, mem = anthropic._move_memory_dir(system)
         moved += mem
         for pat in KNOWN_PATTERNS:
@@ -180,6 +182,10 @@ class PrefixStabilizer:
 
     def _maybe_learn(self, k: _Key, raw: str) -> None:
         if k.last is None or k.last == raw or len(k.regions) >= MAX_REGIONS:
+            return
+        # The diff grows with the square of the line count and runs on the event loop: real
+        # agent prompts are a few hundred lines, so don't learn from a huge or crafted one.
+        if max(len(raw), len(k.last)) > MAX_LEARN_CHARS or max(raw.count("\n"), k.last.count("\n")) > MAX_LEARN_LINES:
             return
         spans = _diff_regions(k.last, raw)
         if not spans or sum(e - s for s, e in spans) > MAX_REGION_FRAC * len(raw):
@@ -220,7 +226,8 @@ class PrefixStabilizer:
         return new_sys, moved
 
     def apply(self, req: dict) -> list[str]:
-        """Mutate `req` in place. Returns the moved text chunks (empty if nothing moved)."""
+        """Mutate `req` in place. Returns the moved text chunks (empty if nothing changed;
+        a placeholder if a line was only dropped, e.g. Claude Code's billing line)."""
         msgs = req.get("messages") or []
         if not msgs or msgs[0].get("role") != "system":
             return []
@@ -232,7 +239,10 @@ class PrefixStabilizer:
             return []
         new_sys, moved = self.stabilize(req, system)
         if not moved:
-            return []
+            if new_sys == system:
+                return []
+            msgs[0]["content"] = new_sys       # something was only dropped, nothing to move
+            return ["(billing line dropped)"]
         msgs[0]["content"] = new_sys
         note = "\n\n".join(moved)
         c = first_user.get("content")

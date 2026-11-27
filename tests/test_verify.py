@@ -86,3 +86,14 @@ def test_patch_without_path_field_still_counts():
     msgs = [{"role": "user", "content": "fix"},
             {"role": "assistant", "tool_calls": [{"function": {"name": "apply_patch", "arguments": patch}}]}]
     assert verify.unverified_edit(msgs)
+
+
+def test_code_file_check_is_fast_on_hostile_input():
+    """Security review: the old pattern took 11 s on 40k crafted characters."""
+    import time
+    from localagent.fixes.verify import CODE_FILE
+    t = time.time()
+    for s in ("a" * 40000, "a." * 20000, "x/" * 20000):
+        assert not CODE_FILE.search(s)
+    assert time.time() - t < 0.5
+    assert CODE_FILE.search("src/app.py") and CODE_FILE.search("Makefile") and not CODE_FILE.search("notes.md")

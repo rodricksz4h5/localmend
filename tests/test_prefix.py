@@ -151,3 +151,27 @@ def test_claude_code_prompt_converted_by_a_proxy_is_stabilised_from_the_first_se
     assert a["messages"][0]["content"] == b["messages"][0]["content"]
     assert "billing" not in a["messages"][0]["content"] and "p1" not in a["messages"][0]["content"]
     assert "Memory directory: `C:/u/.claude/projects/p1/memory/`" in a["messages"][1]["content"]
+
+
+def test_billing_line_alone_is_dropped():
+    """A converted Claude Code prompt without the memory-folder line: only the billing line
+    changes per session, and it must still go (review finding)."""
+    st = PrefixStabilizer()
+    for ver in ("abc", "def"):
+        req = {"model": "m", "tools": TOOLS, "messages": [
+            {"role": "system", "content": f"\nx-anthropic-billing-header: cc_version=2.1.1.{ver};\n\n" + BIG_A},
+            {"role": "user", "content": "hi"}]}
+        assert st.apply(req)
+        assert req["messages"][0]["content"] == BIG_A and req["messages"][1]["content"] == "hi"
+
+
+def test_no_learning_from_a_huge_prompt():
+    """Security review: the diff is quadratic in lines and runs on the event loop."""
+    import time
+    st = PrefixStabilizer()
+    big = lambda v: "\n".join(f"{'xy'[(i + v) % 2]}{i % 3}" for i in range(9000))
+    t = time.time()
+    for v in (0, 1, 0):
+        st.apply({"model": "m", "tools": TOOLS, "messages": [{"role": "system", "content": big(v)},
+                                                             {"role": "user", "content": "t"}]})
+    assert time.time() - t < 1.0

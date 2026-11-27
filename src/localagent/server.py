@@ -52,6 +52,35 @@ def _resp_headers(h) -> dict:
 LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 
 
+def local_origin(origin: str) -> bool:
+    """True for a page served from this machine (http(s)://localhost, 127.0.0.1 or [::1],
+    any port). "null" (sandboxed frames, file://) and everything else is not."""
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(origin)
+        host = (u.hostname or "").lower()
+        u.port                      # raises on a malformed port
+    except ValueError:
+        return False
+    return u.scheme in ("http", "https") and host in ("localhost", "127.0.0.1", "::1")
+
+
+class LocalOriginOnly:
+    """ASGI middleware: refuse browser requests from other sites before any work is done."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            origin = next((v.decode("latin-1") for k, v in scope.get("headers") or [] if k == b"origin"), None)
+            if origin is not None and not local_origin(origin):
+                await Response(json.dumps({"error": {"message": "localagent: requests from web pages are refused"}}),
+                               status_code=403, media_type="application/json")(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = None,
               allowed_hosts: list[str] | None = None) -> Starlette:
     client = httpx.AsyncClient(base_url=upstream.base_url(settings.upstream), timeout=settings.timeout,
@@ -213,7 +242,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             parts.append("fixes: " + (", ".join(fixes) or "-"))
             print("localagent: " + "  ".join(parts), file=sys.stderr, flush=True)
 
-        def record(resp_bytes: bytes, extra: dict | None = None):
+        def record(resp_bytes: bytes, status: int, extra: dict | None = None):
             s = summarize(resp_bytes)
             if settings.log:
                 log_line(s)
@@ -222,7 +251,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                 warn("context", checks.truncation_message(*cut, kind_now))
             if trace.enabled:
                 trace.write({"t": t0, "path": path, "fixes": fixes, "armed": armed, "server": kind_now,
-                             "total_s": round(time.time() - t0, 2), "request": original,
+                             "status": status, "total_s": round(time.time() - t0, 2), "request": original,
                              "response": resp_bytes.decode("utf-8", "replace"), **(extra or {})})
 
         if not armed:
@@ -242,7 +271,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                         yield chunk
                 finally:
                     await r.aclose()
-                    record(b"".join(buf))
+                    record(b"".join(buf), r.status_code)
 
             return StreamingResponse(gen(), status_code=r.status_code, media_type=r.headers.get("content-type"))
 
@@ -259,7 +288,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             return gone()
         s = summarize(first.content)
         if first.status_code != 200 or not s.is_final_answer:
-            record(first.content)
+            record(first.content, first.status_code)
             return Response(first.content, status_code=first.status_code, media_type=first.headers.get("content-type"))
         second_req = verify.nudged(req, s.content)
         up = client.build_request("POST", path, json=second_req, headers=headers, params=request.query_params)
@@ -268,7 +297,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         except httpx.TransportError:
             # The nudge couldn't be sent: hand the model's own answer back unchanged,
             # and don't remember a nudge the model never saw.
-            record(first.content)
+            record(first.content, first.status_code)
             return Response(first.content, status_code=first.status_code, media_type=first.headers.get("content-type"))
         fixes.append("verify")
         sessions.mark(req, s.content)
@@ -281,7 +310,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                     yield chunk
             finally:
                 await r.aclose()
-                record(b"".join(buf2), {"held_answer": s.content})
+                record(b"".join(buf2), r.status_code, {"held_answer": s.content})
 
         media = r.headers.get("content-type") or ("text/event-stream" if stream else "application/json")
         return StreamingResponse(gen2(), status_code=r.status_code, media_type=media)
@@ -472,6 +501,10 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         # A web page can point its own domain at 127.0.0.1 (DNS rebinding) and then
         # talk to the proxy from the browser; only accept requests addressed to us.
         middleware.append(Middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts))
+        # Any web page can also send "simple" requests to 127.0.0.1 without asking (text/plain
+        # POSTs need no CORS preflight). Agents never send an Origin header, browsers always
+        # do: refuse pages that aren't served from this machine.
+        middleware.append(Middleware(LocalOriginOnly))
     app = Starlette(routes=routes, middleware=middleware)
     app.state.stabilizer = stabilizer
     return app

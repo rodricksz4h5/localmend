@@ -48,10 +48,26 @@ def is_run(name: str) -> bool:
 
 # Only edits of code/config files count: an app that edits documents (notes, essays)
 # and also has a shell tool must not be told to "run the changed code".
-CODE_FILE = re.compile(
-    r"[\w./\\-]+\.(py|pyi|ipynb|js|jsx|ts|tsx|mjs|cjs|go|rs|java|kt|kts|c|h|cc|cpp|cxx|hpp|cs|rb|php|swift|"
+#
+# Linear time on any input. The old single pattern [\w./\\-]+\.(ext)\b backtracks
+# polynomially (its repeated class contains "."), and a web page or a model can send
+# 40k such characters (security review: 11 s with the event loop blocked). So: split
+# into path-like words (one class, no backtracking), then look for an extension in each.
+_PATHISH = re.compile(r"[\w./\\-]+")
+_CODE_EXT = re.compile(
+    r".\.(py|pyi|ipynb|js|jsx|ts|tsx|mjs|cjs|go|rs|java|kt|kts|c|h|cc|cpp|cxx|hpp|cs|rb|php|swift|"
     r"scala|sh|bash|zsh|ps1|lua|r|jl|dart|ex|exs|erl|clj|hs|ml|sql|vue|svelte|m|mm|pl|zig|nim|toml|yaml|yml|"
-    r"json|ini|cfg|gradle|cmake|mk)\b|\bMakefile\b|\bDockerfile\b", re.I)
+    r"json|ini|cfg|gradle|cmake|mk)\b", re.I)
+_NAMED = re.compile(r"\bMakefile\b|\bDockerfile\b")
+
+
+class _CodeFile:
+    @staticmethod
+    def search(text: str) -> bool:
+        return bool(_NAMED.search(text)) or any(_CODE_EXT.search(m.group()) for m in _PATHISH.finditer(text))
+
+
+CODE_FILE = _CodeFile()
 
 
 def edits_code(function: dict) -> bool:

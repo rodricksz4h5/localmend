@@ -456,3 +456,40 @@ def test_version_flag(capsys):
     with pytest.raises(SystemExit):
         main(["--version"])
     assert capsys.readouterr().out.startswith("localagent ")
+
+
+def test_chat_trace_records_the_status(tmp_path):
+    """doctor tells an error from a hang-up by the status (review finding: it was missing)."""
+    import json as _json
+    trace = tmp_path / "t.jsonl"
+
+    def up(request):
+        if request.url.path in ("/api/version", "/props", "/api/v0/models"):
+            return httpx.Response(404)
+        return httpx.Response(500, json={"error": {"message": "model failed to load"}})
+    c = TestClient(build_app(Settings(upstream="http://up", trace_path=str(trace)), transport=httpx.MockTransport(up)))
+    r = c.post("/v1/chat/completions", json={"model": "m", "stream": True, "messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 500
+    assert _json.loads(trace.read_text(encoding="utf-8").splitlines()[0])["status"] == 500
+
+
+def test_requests_from_other_web_pages_are_refused_before_any_work(tmp_path):
+    """Security review: a page can POST text/plain JSON to 127.0.0.1 without a CORS preflight."""
+    seen = []
+
+    def up(request):
+        seen.append(request.url.path)
+        return httpx.Response(404, stream=httpx.ByteStream(b"{}"))
+    trace = tmp_path / "t.jsonl"
+    from localagent.server import LOOPBACK_HOSTS
+    c = TestClient(build_app(Settings(upstream="http://up", trace_path=str(trace)), transport=httpx.MockTransport(up),
+                             allowed_hosts=LOOPBACK_HOSTS), base_url="http://127.0.0.1:4747")
+    body = '{"model": "m", "messages": [{"role": "user", "content": "INJECTED"}]}'
+    for origin in ("https://evil.example", "null", "http://127.0.0.1.evil.example", "http://localhost:evil"):
+        r = c.post("/v1/chat/completions", content=body, headers={"content-type": "text/plain", "origin": origin})
+        assert r.status_code == 403, origin
+    assert not seen and not trace.exists()
+    from localagent.server import local_origin
+    assert local_origin("http://localhost:3000") and local_origin("http://127.0.0.1:8080") and local_origin("http://[::1]:5173")
+    assert c.get("/v1/models", headers={"origin": "http://localhost:3000"}).status_code == 404   # a local web app gets through
+    assert seen == ["/v1/models"]

@@ -102,7 +102,11 @@ GAVE_UP_AFTER_S = 30
 def _gave_up(r: dict, unfinished: bool) -> bool:
     """The answer never finished, after a while, and the server reported no error:
     whoever sent the request stopped waiting (an app's or a proxy's timeout)."""
-    return unfinished and (r.get("status") or 200) < 400 and float(r.get("total_s") or 0) >= GAVE_UP_AFTER_S
+    # Older traces don't record the status of chat completions: an error body is an error too.
+    body = r.get("response")
+    error_body = isinstance(body, str) and body.lstrip().startswith("{") and '"error"' in body[:200]
+    return (unfinished and not error_body and (r.get("status") or 200) < 400
+            and float(r.get("total_s") or 0) >= GAVE_UP_AFTER_S)
 
 
 def _load_anthropic(r: dict, q: dict) -> Req:
