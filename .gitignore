@@ -5,3 +5,22 @@ __pycache__/
 .pytest_cache/
 dist/
 bench/results/
+
+# Secrets and local settings: never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*secret*
+*credential*
+.fcc/
+.codex/
+.claude/settings.local.json
+# Traces and logs hold full prompts and code
+*.log
+traces/

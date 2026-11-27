@@ -158,7 +158,7 @@ would otherwise refuse.
 
 15 coding tasks (bug fixes, multi-file features, refactors), each graded by a hidden
 test file the agent never sees. Qwen3.5-4B Q4_K_M on llama.cpp (Vulkan), 20k context,
-on a Lenovo Slim 7 laptop (i7-1260P, Iris Xe iGPU, 16 GB RAM, **no discrete GPU**).
+on a laptop (i7-1260P, Iris Xe iGPU, 16 GB RAM, **no discrete GPU**).
 
 **OpenCode 2.3**
 
