@@ -209,7 +209,7 @@ Aider timed out and asked again, and the abandoned request kept the model busy f
 
 | | passed | commit messages | total |
 |---|---|---|---|
-| Aider → llama.cpp | 2/2 fixes correct, both tasks hit the 20 min limit | 10+ min, then retried | (stopped) |
+| Aider → llama.cpp | stopped after 2 tasks: both fixes correct, but each hit the 20 min limit | 10+ min, then retried | (stopped) |
 | Aider → localmend (default) | **3/3** | **7–12 s** each, e.g. `fix: correct paginate() to use 1-based page indexing` | **5.2 min** |
 
 localmend turns thinking off for that request and caps its length, and stops the model when an
@@ -230,8 +230,8 @@ Why the saved ~35 min did not show up in the total:
 - One task (h02) took a long wrong path with localmend on: 19 min and failed, against 7.5 min
   and a pass in the other run. Without that task the totals are 88 vs 81 min. Re-run 3 more
   times each way, h02 passed all 6 times in 8–11 min, so the long failure was a one-off.
-- Verify asked for a check 8 times, each adding a few model turns. Each run failed a different
-  task (h02 vs t09).
+- Verify asked for a check 8 times, each adding a few model turns.
+- Each run failed a different task (h02 vs t09).
 - After each task Qwen Code runs its own memory-extraction helper (1–3 min). localmend leaves it
   alone.
 - Qwen3.5 is a hybrid model and llama.cpp only reuses its cache from saved checkpoints, so even with
@@ -277,9 +277,10 @@ hangs up and sends the request again:
   ([FCC #735](https://github.com/Alishahryar1/free-claude-code/issues/735)); the full FCC run on LM
   Studio is not measured yet. `doctor` now reports such timeouts, with the setting to raise.
 - verify on (the default) took 19.8 min here: its checks cost time on three easy tasks that passed
-  anyway. One run per configuration; the first two runs used a 64k context, the last a 32k one.
+  anyway. One run per configuration; the recording-only, 900 s and verify runs used a 64k context, the
+  10.1-min run a 32k one (less memory, same prompts).
 
-**Ollama** (OpenCode 2.3, same model as `qwen3.5:4b`, Ollama 0.40, iGPU on, 20k context)
+**Ollama** (OpenCode 2.3, the same model as Ollama's `qwen3.5:4b`, Ollama 0.40, iGPU on, 20k context)
 
 | | passed | median per task | total |
 |---|---|---|---|
@@ -340,7 +341,7 @@ Anthropic's Messages API, which llama.cpp and Ollama now serve directly, so loca
 | | works? | first request of a new session |
 |---|---|---|
 | Claude Code → llama.cpp | **no**: every request fails with HTTP 500 | — |
-| Claude Code → localmend → llama.cpp | yes, both tasks done | **211 s → 64 s** |
+| Claude Code → localmend → llama.cpp | yes, both tasks of a 2-task check done | **211 s → 64 s** |
 
 - Claude Code sends its environment block (cwd, OS) as a system message after your first
   message. Qwen3.5's template refuses that, so nothing works. This is reported for many apps
@@ -440,7 +441,7 @@ $env:API_TIMEOUT_MS="3600000"
 claude
 ```
 
-Ollama's defaults cost more than any of this. localmend warns about both when it sees them:
+On Ollama, its default settings cost more than any of the problems above. localmend warns about both when it sees them:
 
 - **Context 4096**: longer prompts are cut silently from the front. An agent's 10k
   system prompt arrives as 2k, so the model never sees its instructions or tools.
@@ -505,20 +506,20 @@ PROBLEM thinking: the app's `think: false` is ignored, so the model thinks anywa
   do: run your app through `localmend serve`, which sends the server's own no-thinking switch.
 ```
 
-(Real output on the test laptop, with Ollama left at its defaults.) Then what your agent
+(Real output on the test laptop, with Ollama left at its defaults; reading speed varies from run to run.) Then what your agent
 actually does with it:
 
 ```bash
-localmend serve --observe          # all fixes off, records a trace
+localmend serve --observe --upstream http://127.0.0.1:11434   # all fixes off, records a trace
 # ... use your agent normally for a few tasks, then stop with Ctrl+C: the report prints ...
-localmend doctor                   # the same report again, any time (newest trace)
+localmend doctor                                               # the same report again, any time (newest trace)
 ```
 
 A trace holds your full prompts, code and the model's answers, so `--observe` saves it in
 your own user folder, never in the project you're working in (where it could be committed by
 accident): `%LOCALAPPDATA%\localmend\traces` on Windows, `~/Library/Application Support/localmend/traces`
 on macOS, `~/.local/share/localmend/traces` on Linux. One file per run; on Linux and macOS
-only you can read them. `--trace FILE` picks the file yourself.
+only you can read them. `--trace FILE` lets you choose the file.
 
 ```
 151 requests, 12 sessions, 92.1 min of model time
@@ -533,7 +534,7 @@ PROBLEM unverified finish: 14 time(s) the model edited files and tried to finish
   do: ... its verify fix asks once to run a check before finishing.
 ```
 
-`localmend report trace.jsonl` lists every request: time, tokens re-read vs cached,
+`localmend report` (newest trace, or `report FILE`) lists every request: time, tokens re-read vs cached,
 and which fixes fired.
 
 **Traces contain your full prompts and the model's answers** (code, file contents,
@@ -547,7 +548,7 @@ anything you typed). They stay on your machine; read one before sharing it.
   everything else your model server offers, e.g. Ollama's `/api/pull` and `/api/delete`.
 - If the model server isn't running (or llama.cpp is still loading the model), requests
   get a clear `502` and localmend recognises the server as soon as it is ready.
-- On `127.0.0.1` the proxy only answers requests addressed to `localhost`/`127.0.0.1`, so a
+- On a loopback address (`127.0.0.1`, `localhost`, `::1`) the proxy only answers requests addressed to `localhost`/`127.0.0.1`/`[::1]`, so a
   web page can't reach it through DNS rebinding, and it refuses requests sent by web pages
   from other sites (any `Origin` that isn't `localhost`, `*.localhost` or `127.0.0.1`). Coding
   agents send no `Origin`; web apps you run on `localhost`, browser extensions, VS Code webviews
@@ -599,7 +600,7 @@ are written only if you ask for one.
 Free Claude Code solves a different problem (which provider, for free) and works with localmend:
 put localmend between FCC and your local server (see [Connect your app](#connect-your-app)).
 cachekeeper's live per-request view of cache misses is more detailed than ours; use it
-alongside if that's what you need (it also defaults to port 4141, ours is 4747).
+alongside if that's what you need (it defaults to port 4141, ours to 4747).
 
 ## Reproduce the benchmark
 
