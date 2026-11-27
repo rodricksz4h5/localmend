@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from localagent.doctor import diagnose, first_diff, load
+from localmend.doctor import diagnose, first_diff, load
 
 TOOLS = [{"type": "function", "function": {"name": n}} for n in ("bash", "edit")]
 
@@ -55,12 +55,12 @@ def test_clean_trace(tmp_path):
 
 
 def test_cli_observe_turns_all_fixes_off(monkeypatch):
-    import localagent.cli as cli
+    import localmend.cli as cli
     seen = {}
     monkeypatch.setattr(cli, "port_in_use", lambda h, p: False)
     import uvicorn
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.setdefault("app", app))
-    import localagent.server as server
+    import localmend.server as server
     real = server.build_app
     monkeypatch.setattr(server, "build_app", lambda s, **kw: seen.setdefault("s", s) and real(s, **kw))
     cli.main(["serve", "--observe", "--trace", "x.jsonl"])
@@ -71,7 +71,7 @@ def test_cli_observe_turns_all_fixes_off(monkeypatch):
 def test_claude_code_trace(tmp_path):
     import json as _j
 
-    from localagent.doctor import diagnose, load
+    from localmend.doctor import diagnose, load
 
     def rec(ver, first, status=200, fixes=()):
         q = {"model": "q", "system": [{"type": "text", "text": f"x-anthropic-billing-header: cc_version=2.1.330.{ver};"},
@@ -89,7 +89,7 @@ def test_claude_code_trace(tmp_path):
     out = "\n".join(diagnose(load(str(p))))
     assert "2 sessions" in out and "PROBLEM chat template" in out and "PROBLEM cache" in out
     assert "CLAUDE_CODE_ATTRIBUTION_HEADER" in out and "Re-reading prompts" in out
-    # Claude Code's own free route is named too, so nobody needs localagent where it isn't needed
+    # Claude Code's own free route is named too, so nobody needs localmend where it isn't needed
     assert "ANTHROPIC_MODEL=claude-sonnet-4-5" in out and "--exclude-dynamic-system-prompt-sections" in out
 
 
@@ -121,7 +121,7 @@ def test_one_kind_of_change_keeps_the_short_report(tmp_path):
 def test_report_reads_both_apis_and_skips_a_broken_line(tmp_path, capsys):
     import types
 
-    from localagent.cli import report
+    from localmend.cli import report
     cc = 'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":64,"cache_read_input_tokens":12977}}}\n\n' \
          'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Fixed it."}}\n\n'
     p = tmp_path / "t.jsonl"
@@ -138,7 +138,7 @@ def test_report_missing_file_says_how_to_record(tmp_path):
     import types
 
     import pytest
-    from localagent.cli import report
+    from localmend.cli import report
     with pytest.raises(SystemExit) as e:
         report(types.SimpleNamespace(trace=str(tmp_path / "nope.jsonl")))
     assert "--trace" in str(e.value)
@@ -215,7 +215,7 @@ def test_timeout_with_a_server_that_kept_the_half_read_prompt_says_little_was_lo
 def test_crafted_trace_neither_crashes_nor_reaches_the_terminal_raw(tmp_path, capsys):
     """Security review: control sequences in `fixes`, and non-object lines, from a shared trace."""
     from types import SimpleNamespace
-    from localagent.cli import report
+    from localmend.cli import report
     evil = {**rec("Stable prompt.", "task", sse("Done.")), "fixes": ["\x1b]0;PWNED\x07\x1b[2J", 3], "server": "\x1b[31m"}
     p = tmp_path / "t.jsonl"
     p.write_text("\n".join(["null", "1", '"x"', "[]", json.dumps({"path": 5}), json.dumps({**evil, "request": {"messages": [1, "x"]}}),
@@ -236,7 +236,7 @@ def test_timeout_check_ignores_streamed_errors_and_other_kinds_of_request(tmp_pa
 
 
 def test_local_apps_and_extensions_pass_the_origin_check():
-    from localagent.server import local_origin
+    from localmend.server import local_origin
     for ok in ("chrome-extension://abc", "moz-extension://x", "vscode-webview://y", "tauri://localhost",
                "http://tauri.localhost", "http://app.localhost:3000"):
         assert local_origin(ok), ok
@@ -245,7 +245,7 @@ def test_local_apps_and_extensions_pass_the_origin_check():
 
 
 def test_observe_trace_goes_to_user_folder_not_cwd(monkeypatch, tmp_path):
-    import localagent.cli as cli
+    import localmend.cli as cli
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setattr(cli.os.path, "expanduser", lambda p: p.replace("~", str(tmp_path / "home")), raising=False) \
@@ -255,7 +255,7 @@ def test_observe_trace_goes_to_user_folder_not_cwd(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "port_in_use", lambda h, p: False)
     import uvicorn
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: None)
-    import localagent.server as server
+    import localmend.server as server
     real = server.build_app
     monkeypatch.setattr(server, "build_app", lambda s, **kw: seen.setdefault("s", s) and real(s, **kw))
     cli.main(["serve", "--observe"])
@@ -265,7 +265,7 @@ def test_observe_trace_goes_to_user_folder_not_cwd(monkeypatch, tmp_path):
 
 
 def test_doctor_without_file_reads_newest_trace(monkeypatch, tmp_path, capsys):
-    import localagent.cli as cli
+    import localmend.cli as cli
     d = tmp_path / "traces"
     monkeypatch.setattr(cli, "trace_dir", lambda: str(d))
     with pytest.raises(SystemExit) as e:          # none recorded yet: says how to record one
@@ -275,7 +275,7 @@ def test_doctor_without_file_reads_newest_trace(monkeypatch, tmp_path, capsys):
     (d / "trace-20260101-000000.jsonl").write_text("", encoding="utf-8")
     (d / "trace-20261127-120000.jsonl").write_text("", encoding="utf-8")
     seen = {}
-    import localagent.doctor as doc
+    import localmend.doctor as doc
     monkeypatch.setattr(doc, "load", lambda p: seen.setdefault("p", p) and [])
     monkeypatch.setattr(doc, "diagnose", lambda reqs: [])
     cli.main(["doctor"])

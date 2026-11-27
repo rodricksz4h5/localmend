@@ -109,7 +109,7 @@ class LocalOriginOnly:
         if scope["type"] == "http":
             origin = next((v.decode("latin-1") for k, v in scope.get("headers") or [] if k == b"origin"), None)
             if origin is not None and not local_origin(origin, self.lan):
-                await Response(json.dumps({"error": {"message": "localagent: requests from web pages are refused"}}),
+                await Response(json.dumps({"error": {"message": "localmend: requests from web pages are refused"}}),
                                status_code=403, media_type="application/json")(scope, receive, send)
                 return
         await self.app(scope, receive, send)
@@ -128,7 +128,7 @@ class BodyLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        too_big = Response(json.dumps({"error": {"message": "localagent: request body too large"}}),
+        too_big = Response(json.dumps({"error": {"message": "localmend: request body too large"}}),
                            status_code=413, media_type="application/json")
         length = next((v for k, v in scope.get("headers") or [] if k == b"content-length"), b"0")
         if not length.isdigit() or int(length) > MAX_BODY:
@@ -166,7 +166,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
 
     def warn(key: str, msg: str) -> None:
         warned.add(key)
-        print(f"localagent: {msg}", file=sys.stderr, flush=True)
+        print(f"localmend: {msg}", file=sys.stderr, flush=True)
 
     async def server_type() -> str:
         if not server_kind:
@@ -177,7 +177,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         return server_kind[0]
 
     def unreachable(e: Exception) -> Response:
-        msg = (f"localagent: can't reach the model server at {upstream.base_url(settings.upstream)} "
+        msg = (f"localmend: can't reach the model server at {upstream.base_url(settings.upstream)} "
                f"({type(e).__name__}). Is it running? Check --upstream.")
         print(msg, file=sys.stderr, flush=True)
         return Response(json.dumps({"error": {"message": msg, "type": "upstream_unreachable"}}),
@@ -310,7 +310,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             if s.reasoning:
                 parts.append(f"thinking {len(s.reasoning):,} chars")
             parts.append("fixes: " + (", ".join(fixes) or "-"))
-            print("localagent: " + "  ".join(parts), file=sys.stderr, flush=True)
+            print("localmend: " + "  ".join(parts), file=sys.stderr, flush=True)
 
         def record(resp_bytes: bytes, status: int, extra: dict | None = None):
             s = summarize(resp_bytes)
@@ -430,7 +430,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             if settings.log:
                 read = (f"prompt read {_n(u.get('input_tokens', 0))}, reused {_n(u.get('cache_read_input_tokens', 0))}  "
                         if u else "")
-                print(f"localagent: #{num}  {time.time() - t0:6.1f}s  {read}fixes: {', '.join(fixes) or '-'}",
+                print(f"localmend: #{num}  {time.time() - t0:6.1f}s  {read}fixes: {', '.join(fixes) or '-'}",
                       file=sys.stderr, flush=True)
             if start_sig and status == 200 and u and reuse.seen(
                     start_sig, u.get("input_tokens", 0), u.get("cache_read_input_tokens")):
@@ -540,7 +540,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                 if s.reasoning:
                     parts.append(f"thinking {len(s.reasoning):,} chars")
                 parts.append("fixes: " + (", ".join(fixes) or "-"))
-                print("localagent: " + "  ".join(parts), file=sys.stderr, flush=True)
+                print("localmend: " + "  ".join(parts), file=sys.stderr, flush=True)
             if trace.enabled:
                 trace.write({"t": t0, "path": path, "fixes": fixes, "armed": False, "server": kind_now,
                              "status": status, "total_s": round(time.time() - t0, 2),

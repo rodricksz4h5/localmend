@@ -1,4 +1,4 @@
-from localagent.fixes import verify
+from localmend.fixes import verify
 
 OPENCODE_TOOLS = [{"type": "function", "function": {"name": n}} for n in
                   ("bash", "edit", "write", "read", "glob", "grep", "todowrite", "task")]
@@ -91,7 +91,7 @@ def test_patch_without_path_field_still_counts():
 def test_code_file_check_is_fast_on_hostile_input():
     """Security review: the old pattern took 11 s on 40k crafted characters."""
     import time
-    from localagent.fixes.verify import CODE_FILE
+    from localmend.fixes.verify import CODE_FILE
     t = time.time()
     for s in ("a" * 40000, "a." * 20000, "x/" * 20000):
         assert not CODE_FILE.search(s)

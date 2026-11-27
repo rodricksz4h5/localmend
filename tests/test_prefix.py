@@ -1,6 +1,6 @@
 import copy
 
-from localagent.fixes.prefix import PrefixStabilizer
+from localmend.fixes.prefix import PrefixStabilizer
 
 TOOLS = [{"type": "function", "function": {"name": "bash", "parameters": {}}}]
 BIG_A = "You are a coding agent.\n" + "".join(f"Rule {i}: be careful.\n" for i in range(200))
@@ -180,7 +180,7 @@ def test_no_learning_from_a_huge_prompt():
 def test_env_block_search_is_linear_on_hostile_input():
     """Security re-review: the old lazy regex took 10 s on a 316 KB repeated opener."""
     import time
-    from localagent.fixes.prefix import KNOWN_PATTERNS
+    from localmend.fixes.prefix import KNOWN_PATTERNS
     opener = "Here is some useful information about the environment you are running in:\n<env>"
     hostile = (opener + "x\n") * 4000
     t = time.time()

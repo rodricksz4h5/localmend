@@ -6,9 +6,9 @@ import json
 import httpx
 from starlette.testclient import TestClient
 
-from localagent.fixes import anthropic
-from localagent.fixes.prefix import PrefixStabilizer
-from localagent.server import Settings, build_app
+from localmend.fixes import anthropic
+from localmend.fixes.prefix import PrefixStabilizer
+from localmend.server import Settings, build_app
 
 TOOLS = [{"name": "Bash", "input_schema": {"type": "object"}}]
 
@@ -121,7 +121,7 @@ def test_through_the_proxy_and_switched_off_with_no_prefix():
 
 # ---- verify guard on /v1/messages ----
 
-from localagent.fixes import verify  # noqa: E402
+from localmend.fixes import verify  # noqa: E402
 
 CC_TOOLS = [{"name": n, "input_schema": {"type": "object"}} for n in ("Bash", "Read", "Edit", "Write")]
 
@@ -254,7 +254,7 @@ def test_failed_nudge_hands_back_the_first_answer_and_is_not_remembered():
 
 
 def test_held_answer_counts_in_doctor(tmp_path):
-    from localagent import doctor
+    from localmend import doctor
     up = Upstream(sse_answer("Done, fixed."), sse_answer("Ran it."))
     p = tmp_path / "t.jsonl"
     c = TestClient(build_app(Settings(upstream="http://up", trace_path=str(p)), transport=httpx.MockTransport(up)))
@@ -292,7 +292,7 @@ def test_moving_cache_marks_do_not_lose_the_session():
 
 
 def test_wrap_up_tool_choice_in_the_form_each_server_honours():
-    from localagent import upstream
+    from localmend import upstream
     for server, want in ((upstream.LLAMACPP, "none"), (upstream.OLLAMA, {"type": "none"}),
                          (upstream.OTHER, {"type": "none"})):
         st = verify.Sessions()
@@ -315,7 +315,7 @@ def test_base_url_with_v1_still_works(capsys):
 
 # ---- servers that can't reuse their cache across sessions (sliding-window models) ----
 
-from localagent.fixes.prefix import ReuseWatch  # noqa: E402
+from localmend.fixes.prefix import ReuseWatch  # noqa: E402
 
 
 def usage_answer(read, reused):
@@ -366,7 +366,7 @@ def test_reuse_watch_rules():
 
 
 def test_doctor_says_moving_gains_nothing(tmp_path):
-    from localagent.doctor import diagnose, load
+    from localmend.doctor import diagnose, load
 
     def rec(i, reused, sig="s1"):
         q = cc(f"C--p{i}", f"b{i}", f"task {i}")
@@ -389,7 +389,7 @@ def test_doctor_says_moving_gains_nothing(tmp_path):
 
 def test_doctor_ignores_an_unreported_cache_count(tmp_path):
     """Ollama's OpenAI-style API reports no reused-token count; that is not a zero."""
-    from localagent.doctor import load
+    from localmend.doctor import load
     resp = 'data: {"choices":[],"timings":{"prompt_n":12000,"prompt_ms":90000,"predicted_n":5,"predicted_ms":400}}\n\n'
     q = {"model": "m", "messages": [{"role": "system", "content": "S"}, {"role": "user", "content": "u"}]}
     p = tmp_path / "t.jsonl"

@@ -1,5 +1,5 @@
 [project]
-name = "localagent"
+name = "localmend"
 version = "0.0.1"
 description = "Find out why your coding agent is slow or wrong on a local model, and fix it: a diagnosing proxy for llama.cpp and Ollama."
 readme = "README.md"
@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.scripts]
-localagent = "localagent.cli:main"
+localmend = "localmend.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "anyio>=4"]
@@ -22,7 +22,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/localagent"]
+packages = ["src/localmend"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

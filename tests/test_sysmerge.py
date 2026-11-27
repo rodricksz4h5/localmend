@@ -3,8 +3,8 @@ import json
 import httpx
 from starlette.testclient import TestClient
 
-from localagent.fixes.sysmerge import merge, mid_system
-from localagent.server import Settings, build_app
+from localmend.fixes.sysmerge import merge, mid_system
+from localmend.server import Settings, build_app
 
 
 def test_claude_code_shape_folds_into_the_user_message_before_it():
@@ -100,7 +100,7 @@ def test_switched_off():
 
 
 def test_billing_header_dropped_so_new_sessions_share_the_prefix():
-    from localagent.fixes.anthropic import drop_billing_header
+    from localmend.fixes.anthropic import drop_billing_header
     a = {"system": [{"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.330.b54; cc_entrypoint=sdk-cli;"},
                     {"type": "text", "text": "You are an agent."}]}
     b = {"system": [{"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.330.f62; cc_entrypoint=sdk-cli;"},

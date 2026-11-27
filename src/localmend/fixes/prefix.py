@@ -238,7 +238,7 @@ class PrefixStabilizer:
             k.regions.append(Region(before, after))
             # Say once what will be moved, so nobody's prompt is rewritten silently.
             shown = raw[start:end].strip().replace("\n", " | ")[:100]
-            print(f"localagent: prefix learned a changing part of the system prompt; it is moved to the "
+            print(f"localmend: prefix learned a changing part of the system prompt; it is moved to the "
                   f"first user message from now on: {shown!r}", file=sys.stderr, flush=True)
 
     def stabilize(self, req: dict, system: str, part: int = 0) -> tuple[str, list[str]]:

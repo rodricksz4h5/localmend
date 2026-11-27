@@ -5,7 +5,7 @@ import sys
 import httpx
 from starlette.testclient import TestClient
 
-from localagent.server import Settings, build_app
+from localmend.server import Settings, build_app
 
 TOOLS = [{"type": "function", "function": {"name": n}} for n in ("bash", "edit", "read")]
 
@@ -252,7 +252,7 @@ def test_memory_extraction_gets_thinking_off_but_keeps_its_length():
 
 
 def test_mentioning_job_title_is_not_a_title_request():
-    from localagent.fixes import sidecalls
+    from localmend.fixes import sidecalls
     req = {"messages": [{"role": "system", "content": "Extract facts such as name and job title."},
                         {"role": "user", "content": "x"}]}
     assert sidecalls.classify(req) is None
@@ -282,7 +282,7 @@ def test_observe_turns_think_flag_off_too():
 
 
 def test_upstream_given_with_v1_suffix():
-    from localagent.upstream import base_url
+    from localmend.upstream import base_url
     assert base_url("http://127.0.0.1:11434/v1") == "http://127.0.0.1:11434"
     assert base_url("http://127.0.0.1:11434/v1/") == "http://127.0.0.1:11434"
     assert base_url("http://h:8080") == "http://h:8080"
@@ -410,7 +410,7 @@ def test_llama_server_still_loading_is_detected_once_ready():
 
 
 def test_plain_json_answer_containing_data_colon():
-    from localagent.sse import summarize
+    from localmend.sse import summarize
     body = json.dumps({"choices": [{"message": {"content": "env:\n  data: /var/lib"}, "finish_reason": "stop"}]})
     s = summarize(body)
     assert s.finish == "stop" and s.is_final_answer and "data:" in s.content
@@ -418,7 +418,7 @@ def test_plain_json_answer_containing_data_colon():
 
 def test_requests_for_other_host_names_are_refused():
     fake = FakeUpstream(sse({"content": "x"}))
-    from localagent.server import LOOPBACK_HOSTS
+    from localmend.server import LOOPBACK_HOSTS
     app = build_app(Settings(upstream="http://up"), transport=httpx.MockTransport(fake), allowed_hosts=LOOPBACK_HOSTS)
     ok = TestClient(app, base_url="http://127.0.0.1:4747")
     assert chat(ok, [{"role": "user", "content": "hi"}]).status_code == 200
@@ -444,7 +444,7 @@ def test_one_line_per_request_when_logging(capsys):
 
 
 def test_gpu_advice_fits_the_platform():
-    from localagent import checks
+    from localmend import checks
     assert "OLLAMA_IGPU_ENABLE" in checks.gpu_message("win32") and "OLLAMA_IGPU_ENABLE" in checks.gpu_message("linux")
     mac = checks.gpu_message("darwin")
     assert "Apple Silicon" in mac and "OLLAMA_IGPU_ENABLE" not in mac
@@ -452,10 +452,10 @@ def test_gpu_advice_fits_the_platform():
 
 def test_version_flag(capsys):
     import pytest
-    from localagent.cli import main
+    from localmend.cli import main
     with pytest.raises(SystemExit):
         main(["--version"])
-    assert capsys.readouterr().out.startswith("localagent ")
+    assert capsys.readouterr().out.startswith("localmend ")
 
 
 def test_chat_trace_records_the_status(tmp_path):
@@ -481,7 +481,7 @@ def test_requests_from_other_web_pages_are_refused_before_any_work(tmp_path):
         seen.append(request.url.path)
         return httpx.Response(404, stream=httpx.ByteStream(b"{}"))
     trace = tmp_path / "t.jsonl"
-    from localagent.server import LOOPBACK_HOSTS
+    from localmend.server import LOOPBACK_HOSTS
     c = TestClient(build_app(Settings(upstream="http://up", trace_path=str(trace)), transport=httpx.MockTransport(up),
                              allowed_hosts=LOOPBACK_HOSTS), base_url="http://127.0.0.1:4747")
     body = '{"model": "m", "messages": [{"role": "user", "content": "INJECTED"}]}'
@@ -489,7 +489,7 @@ def test_requests_from_other_web_pages_are_refused_before_any_work(tmp_path):
         r = c.post("/v1/chat/completions", content=body, headers={"content-type": "text/plain", "origin": origin})
         assert r.status_code == 403, origin
     assert not seen and not trace.exists()
-    from localagent.server import local_origin
+    from localmend.server import local_origin
     assert local_origin("http://localhost:3000") and local_origin("http://127.0.0.1:8080") and local_origin("http://[::1]:5173")
     assert c.get("/v1/models", headers={"origin": "http://localhost:3000"}).status_code == 404   # a local web app gets through
     assert seen == ["/v1/models"]
@@ -518,7 +518,7 @@ def test_odd_values_from_server_or_app_break_nothing(tmp_path):
 def test_app_hanging_up_before_the_first_byte_is_traced(tmp_path):
     """Review finding: such requests weren't traced, so doctor's timeout check missed them."""
     import asyncio as _a
-    from localagent.server import build_app as _b
+    from localmend.server import build_app as _b
     trace = tmp_path / "t.jsonl"
 
     async def slow(request):
@@ -552,7 +552,7 @@ def test_app_hanging_up_before_the_first_byte_is_traced(tmp_path):
 
 
 def test_huge_request_bodies_are_refused(monkeypatch):
-    import localagent.server as srv
+    import localmend.server as srv
     monkeypatch.setattr(srv, "MAX_BODY", 1000)
     seen = []
     c = TestClient(build_app(Settings(upstream="http://up"), transport=httpx.MockTransport(
@@ -575,7 +575,7 @@ def test_origin_check_also_on_when_bound_to_the_network():
     assert c.post("/api/pull", content=b"{}", headers={"origin": "https://evil.example"}).status_code == 403
     assert c.get("/api/tags", headers={"origin": "http://192.168.1.5:3000"}).status_code == 404   # a LAN web UI
     assert seen == ["/api/tags"]
-    from localagent.server import local_origin
+    from localmend.server import local_origin
     assert not local_origin("http://192.168.1.5:3000") and local_origin("http://192.168.1.5:3000", lan=True)
 
 

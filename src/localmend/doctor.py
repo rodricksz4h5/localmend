@@ -1,4 +1,4 @@
-"""`localagent doctor`: read a trace and explain where an agent's time went.
+"""`localmend doctor`: read a trace and explain where an agent's time went.
 
 Works on traces recorded with fixes on or off: it looks at the agent's original
 requests and the server's own timings (llama.cpp reports prompt/cache/generation
@@ -43,7 +43,7 @@ class Req:
     think_chars: int = 0           # reasoning the model generated
     out_chars: int = 0             # everything it generated: reasoning, answer, tool calls
     gave_up: bool = False          # the answer never finished, after a while: the app (or a proxy) hung up
-    responses_api: bool = False    # OpenAI Responses API (Codex CLI): localagent only applies sysmerge there
+    responses_api: bool = False    # OpenAI Responses API (Codex CLI): localmend only applies sysmerge there
 
 
 NO_TOOLS = hashlib.sha1(b"[]").hexdigest()[:8]
@@ -249,11 +249,11 @@ def diagnose(reqs: list[Req]) -> list[str]:
     def fix(name: str, what: str, affected: list | None = None) -> str:
         affected = affected if affected else reqs
         if name != "sysmerge" and all(r.responses_api for r in affected):
-            return (f"  (localagent's {name} fix doesn't cover the Responses API that Codex CLI uses yet; "
+            return (f"  (localmend's {name} fix doesn't cover the Responses API that Codex CLI uses yet; "
                     f"only sysmerge does.)")
         if name in on or name[:4] in on or name[:5] in on:
-            return f"  fix: localagent's {name} fix ({what}) was already on in this trace."
-        return f"  do: run your app through `localagent serve` (on by default, off with --observe): its {name} fix {what}."
+            return f"  fix: localmend's {name} fix ({what}) was already on in this trace."
+        return f"  do: run your app through `localmend serve` (on by default, off with --observe): its {name} fix {what}."
 
     total = sum(r.total_s for r in reqs)
     prefill = sum(r.prompt_s for r in reqs)
@@ -321,13 +321,13 @@ def diagnose(reqs: list[Req]) -> list[str]:
                          "gets its own prompt and switching projects re-reads it.)")
         lines.append(fix("prefix", "moves the changing part out of the system prompt", broke))
         if any(r.claude_code for r in agent):
-            lines.append("  (Claude Code's own switches do the same without localagent: "
+            lines.append("  (Claude Code's own switches do the same without localmend: "
                          "CLAUDE_CODE_ATTRIBUTION_HEADER=0 and `claude --exclude-dynamic-system-prompt-sections`, "
                          "which moves the working folder, environment and memory folder into the first message.)")
         if no_cross_session_reuse(agent):
             lines.append("  (but with prefix on, new sessions still re-read the whole prompt: the server can't reuse "
                          "its cache from one session to the next here, as seen with sliding-window models such as "
-                         "Gemma 4 on Ollama. Moving gains nothing; localagent now stops moving by itself.)")
+                         "Gemma 4 on Ollama. Moving gains nothing; localmend now stops moving by itself.)")
     else:
         lines.append("ok cache: system prompt is identical across requests.")
 

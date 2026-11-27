@@ -1,4 +1,4 @@
-from localagent.fixes import sidecalls
+from localmend.fixes import sidecalls
 
 TITLE_SYS = "You are a title generator. You output ONLY a thread title. Nothing else."
 

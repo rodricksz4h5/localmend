@@ -1,9 +1,9 @@
-"""`localagent check` against fake llama.cpp and Ollama servers."""
+"""`localmend check` against fake llama.cpp and Ollama servers."""
 import json
 
 import httpx
 
-from localagent.check import run
+from localmend.check import run
 
 
 def sse(text="ok", reasoning="", timings=None, usage=None) -> str:
@@ -74,7 +74,7 @@ def test_llamacpp_problems_each_say_what_to_do():
     problems, out = check(server("llama.cpp", ctx=8192, reuse=False, strict_template=True, ignores_think=True)[0])
     assert [p.split(":")[0] for p in problems] == ["context", "cache", "chat template", "thinking"]
     assert "llama-server -c 32768" in out
-    assert "localagent serve" in out and "ANTHROPIC_MODEL=claude-sonnet-4-5" in out
+    assert "localmend serve" in out and "ANTHROPIC_MODEL=claude-sonnet-4-5" in out
     assert out.count("  do: ") == 4
 
 
@@ -106,7 +106,7 @@ def test_nothing_listening():
 
 
 def test_serve_prints_the_doctor_report_when_stopped(tmp_path, capsys):
-    from localagent.cli import _report_on_exit
+    from localmend.cli import _report_on_exit
     _report_on_exit(None)
     _report_on_exit(str(tmp_path / "missing.jsonl"))
     assert capsys.readouterr().out == ""                  # nothing recorded: say nothing
@@ -116,4 +116,4 @@ def test_serve_prints_the_doctor_report_when_stopped(tmp_path, capsys):
                  encoding="utf-8")
     _report_on_exit(str(p))
     out = capsys.readouterr().out
-    assert "localagent doctor" in out and "1 requests, 1 sessions" in out
+    assert "localmend doctor" in out and "1 requests, 1 sessions" in out

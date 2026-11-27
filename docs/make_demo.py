@@ -1,4 +1,4 @@
-"""Draw docs/demo.svg: real `localagent doctor` output for a trace, plus the measured
+"""Draw docs/demo.svg: real `localmend doctor` output for a trace, plus the measured
 Claude Code results. Usage: python docs/make_demo.py TRACE.jsonl [docs/demo.svg]
 
 The numbers in RESULTS are copied from the README's Claude Code table (15 tasks,
@@ -12,11 +12,11 @@ from html import escape
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from localagent.doctor import diagnose, load  # noqa: E402
+from localmend.doctor import diagnose, load  # noqa: E402
 
 RESULTS = [  # label, minutes (None = does not run), note
     ("Claude Code -> llama.cpp", None, "every request fails"),
-    ("+ localagent, sysmerge only", 84, "15/15 passed (1 run)"),
+    ("+ localmend, sysmerge only", 84, "15/15 passed (1 run)"),
     ("+ prefix", 52, "27/30 passed (2 runs)"),
     ("+ prefix + verify (default)", 78, "29/30 passed (2 runs)"),
 ]
@@ -41,7 +41,7 @@ def color(line: str) -> str:
 
 
 def render(lines: list[str]) -> str:
-    rows: list[tuple[str, str]] = [("$ localagent doctor trace.jsonl", C["dim"])]
+    rows: list[tuple[str, str]] = [("$ localmend doctor trace.jsonl", C["dim"])]
     for line in lines:
         indent = len(line) - len(line.lstrip())
         for i, part in enumerate(textwrap.wrap(line.strip(), COLS - indent - 2) or [""]):
@@ -72,7 +72,7 @@ def render(lines: list[str]) -> str:
             continue
         w = mins * scale
         out.append(f'<rect x="{x}" y="{y}" width="{w:.0f}" height="{bar_h}" rx="3" fill="{C["bar"]}" '
-                   f'fill-opacity="{0.55 if label.startswith("+ localagent") else 0.9}"/>')
+                   f'fill-opacity="{0.55 if label.startswith("+ localmend") else 0.9}"/>')
         out.append(f'<text x="{x + w + 8:.0f}" y="{y + 15}" fill="{C["text"]}">{mins} min  '
                    f'<tspan fill="{C["dim"]}">{escape(note)}</tspan></text>')
     out.append("</svg>")

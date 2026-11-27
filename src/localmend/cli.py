@@ -1,4 +1,4 @@
-"""Command line: `localagent check`, `serve`, `doctor` and `report`."""
+"""Command line: `localmend check`, `serve`, `doctor` and `report`."""
 from __future__ import annotations
 
 import argparse
@@ -11,7 +11,7 @@ from .sse import summarize
 def _version() -> str:
     from importlib.metadata import PackageNotFoundError, version
     try:
-        return version("localagent")
+        return version("localmend")
     except PackageNotFoundError:
         return "dev"
 
@@ -37,7 +37,7 @@ def trace_dir() -> str:
         base = os.path.expanduser("~/Library/Application Support")
     else:
         base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(base, "localagent", "traces")
+    return os.path.join(base, "localmend", "traces")
 
 
 def new_trace_path() -> str:
@@ -65,7 +65,7 @@ def _trace_arg(a, cmd: str) -> None:
         return
     a.trace = latest_trace()
     if a.trace is None:
-        sys.exit(f"localagent {cmd}: no traces yet in {trace_dir()}. Record one with `localagent serve --observe`, "
+        sys.exit(f"localmend {cmd}: no traces yet in {trace_dir()}. Record one with `localmend serve --observe`, "
                  "use your agent for a few tasks, then stop it with Ctrl+C.")
 
 
@@ -75,7 +75,7 @@ def serve(a) -> None:
     from .server import Settings, build_app
 
     if port_in_use(a.host, a.port):
-        sys.exit(f"localagent: something is already listening on {a.host}:{a.port}; pick another --port")
+        sys.exit(f"localmend: something is already listening on {a.host}:{a.port}; pick another --port")
 
     if a.observe:
         a.no_prefix = a.no_verify = a.no_sidecalls = a.no_think_flag = True
@@ -87,9 +87,9 @@ def serve(a) -> None:
                  trace_path=a.trace, log=not a.quiet)
     on = [n for n, v in (("prefix", s.prefix), ("verify", s.verify), ("sidecalls", s.sidecalls),
                                     ("think-flag", s.think_flag), ("sysmerge", s.sysmerge)) if v]
-    print(f"localagent: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}"
+    print(f"localmend: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}"
           + (f"  trace: {s.trace_path}" if s.trace_path else ""), file=sys.stderr)
-    print(f"localagent: OpenAI-style apps: base URL http://{a.host}:{a.port}/v1   "
+    print(f"localmend: OpenAI-style apps: base URL http://{a.host}:{a.port}/v1   "
           f"Claude Code: ANTHROPIC_BASE_URL=http://{a.host}:{a.port}", file=sys.stderr)
     from .server import LOOPBACK_HOSTS
     # On localhost, only accept requests addressed to localhost (blocks DNS rebinding
@@ -113,7 +113,7 @@ def _report_on_exit(trace_path: str | None) -> None:
         return
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    print(f"\nlocalagent doctor {trace_path}\n")
+    print(f"\nlocalmend doctor {trace_path}\n")
     for line in diagnose(reqs):
         print(line)
 
@@ -124,7 +124,7 @@ def check(a) -> None:
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    print(f"localagent check: testing {base_url(a.upstream)} the way a coding agent uses it (about a minute)\n")
+    print(f"localmend check: testing {base_url(a.upstream)} the way a coding agent uses it (about a minute)\n")
     problems = run(a.upstream, a.model, say=lambda t: print(t, flush=True))
     sys.exit(1 if problems else 0)
 
@@ -138,7 +138,7 @@ def report(a) -> None:
     _trace_arg(a, "report")
     import os
     if not os.path.exists(a.trace):
-        sys.exit(f"localagent report: no trace at {a.trace}. Record one with `localagent serve --trace FILE` "
+        sys.exit(f"localmend report: no trace at {a.trace}. Record one with `localmend serve --trace FILE` "
                  "(or --observe).")
     n = 0
     for line in open(a.trace, encoding="utf-8"):
@@ -193,14 +193,14 @@ def doctor(a) -> None:
     _trace_arg(a, "doctor")
     import os
     if not os.path.exists(a.trace):
-        sys.exit(f"localagent doctor: no trace at {a.trace}. Record one with `localagent serve --observe`, "
+        sys.exit(f"localmend doctor: no trace at {a.trace}. Record one with `localmend serve --observe`, "
                  "use your agent for a few tasks, then run doctor on the file it prints.")
     for line in diagnose(load(a.trace)):
         print(line)
 
 
 def main(argv=None) -> None:
-    p = argparse.ArgumentParser(prog="localagent")
+    p = argparse.ArgumentParser(prog="localmend")
     p.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     sub = p.add_subparsers(dest="cmd", required=True)
     cp = sub.add_parser("check", help="test your model server the way a coding agent uses it (about a minute)")
@@ -217,7 +217,7 @@ def main(argv=None) -> None:
     sp.add_argument("--trace", help="write a JSONL trace of every exchange to this file")
     sp.add_argument("--quiet", action="store_true", help="don't print a line per request")
     sp.add_argument("--observe", action="store_true",
-                    help="all fixes off, just record a trace for `localagent doctor` (saved in your user data folder, "
+                    help="all fixes off, just record a trace for `localmend doctor` (saved in your user data folder, "
                          "not the project; --trace FILE to choose)")
     sp.add_argument("--no-prefix", action="store_true", help="disable the prefix stabilizer")
     sp.add_argument("--no-learn", action="store_true", help="only use known patterns, don't learn volatile regions")

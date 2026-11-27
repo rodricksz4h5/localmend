@@ -3,7 +3,7 @@ import asyncio
 
 import httpx
 
-from localagent import upstream
+from localmend import upstream
 
 
 def lm_studio(request):
@@ -40,7 +40,7 @@ def test_lm_studio_gets_reasoning_effort_none():
 
 
 def test_check_reads_lm_studio_context():
-    from localagent import check
+    from localmend import check
     s = check.Server("http://up", "qwen", httpx.Client(transport=httpx.MockTransport(lm_studio), base_url="http://up"))
     s.kind = check._detect(s)
     assert s.kind == upstream.LMSTUDIO and check._context(s) == 24576

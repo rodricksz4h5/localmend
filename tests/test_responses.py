@@ -4,9 +4,9 @@ import json
 import httpx
 from starlette.testclient import TestClient
 
-from localagent import responses as R
-from localagent.doctor import diagnose, load
-from localagent.server import Settings, build_app
+from localmend import responses as R
+from localmend.doctor import diagnose, load
+from localmend.server import Settings, build_app
 
 
 def codex_request(*extra):
@@ -133,7 +133,7 @@ def test_doctor_flags_unverified_finish_in_codex_trace(tmp_path):
 
 def test_report_lists_codex_requests(tmp_path, capsys):
     from types import SimpleNamespace
-    from localagent.cli import report
+    from localmend.cli import report
     call = {"type": "function_call", "name": "shell_command", "arguments": "{}"}
     rec = {"path": "/v1/responses", "total_s": 2.5, "fixes": ["sysmerge"], "request": codex_request(),
            "response": sse(completed([call], {"prompt_n": 7, "cache_n": 90}))}

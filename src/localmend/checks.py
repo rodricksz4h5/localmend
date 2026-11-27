@@ -57,13 +57,13 @@ MAC_GPU_MESSAGE = "PROBLEM gpu: Ollama is running this model on the CPU only (ch
 
 
 def gpu_advice(platform: str | None = None) -> str:
-    """What to do about Ollama running on the CPU only, for the machine localagent runs on."""
+    """What to do about Ollama running on the CPU only, for the machine localmend runs on."""
     import sys
     return MAC_ADVICE if (platform or sys.platform) == "darwin" else IGPU_ADVICE
 
 
 def gpu_message(platform: str | None = None) -> str:
-    """The CPU-only warning, with advice for the machine localagent runs on
+    """The CPU-only warning, with advice for the machine localmend runs on
     (normally the same machine as Ollama)."""
     import sys
     return MAC_GPU_MESSAGE if (platform or sys.platform) == "darwin" else IGPU_MESSAGE

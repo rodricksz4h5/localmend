@@ -1,7 +1,7 @@
-"""`localagent check`: test the model server the way a coding agent will use it.
+"""`localmend check`: test the model server the way a coding agent will use it.
 
 About a minute, no agent needed. Each finding says what it costs and what to do,
-cheapest cure first (a server or app setting), a localagent fix second.
+cheapest cure first (a server or app setting), a localmend fix second.
 """
 from __future__ import annotations
 
@@ -171,7 +171,7 @@ def run(url: str, model: str | None = None, client: httpx.Client | None = None, 
         if full:
             problem(f"cache: a second prompt with the same start was read again almost in full ({how}). "
                     "Every new session pays the full read, and moving changing parts out of the system prompt "
-                    "(localagent's prefix fix) can't help here.",
+                    "(localmend's prefix fix) can't help here.",
                     "nothing a proxy can fix. Models with hybrid or sliding-window layers (Qwen3.5, Gemma 4) "
                     "can only go back to a few saved points in a prompt; a newer server version or llama.cpp "
                     "may place them better.")
@@ -196,7 +196,7 @@ def run(url: str, model: str | None = None, client: httpx.Client | None = None, 
     if st >= 400 and sysmerge.REJECTED.search(raw):
         problem("chat template: the model only accepts a system message at the start, and apps such as "
                 "Claude Code and Codex CLI send more later on. Every such request fails (HTTP %d)." % st,
-                "run your app through `localagent serve` (it moves later system messages into the "
+                "run your app through `localmend serve` (it moves later system messages into the "
                 "conversation), or use a patched chat template. Claude Code alone: a Claude model name, "
                 "e.g. ANTHROPIC_MODEL=claude-sonnet-4-5, also avoids it.")
     elif st >= 400:
@@ -210,11 +210,11 @@ def run(url: str, model: str | None = None, client: httpx.Client | None = None, 
     if st == 200 and summarize(raw).reasoning:
         problem("thinking: the app's `think: false` is ignored, so the model thinks anyway "
                 f"({wall:.0f} s for a one-number answer). Thinking eats minutes on short side requests.",
-                "run your app through `localagent serve`, which sends the server's own no-thinking switch.")
+                "run your app through `localmend serve`, which sends the server's own no-thinking switch.")
     elif st == 200:
         say("ok thinking: `think: false` is honoured (or this model doesn't think).")
 
     say("")
-    say("Next: see what your agent actually does with this server. Run `localagent serve --observe`, point "
+    say("Next: see what your agent actually does with this server. Run `localmend serve --observe`, point "
         "your agent at it, do a task or two, then stop it with Ctrl+C for a report.")
     return problems

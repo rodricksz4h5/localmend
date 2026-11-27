@@ -115,7 +115,7 @@ wheels = [
 ]
 
 [[package]]
-name = "localagent"
+name = "localmend"
 version = "0.0.1"
 source = { editable = "." }
 dependencies = [
@@ -133,8 +133,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "httpx", specifier = ">=0.27" },
-    { name = "starlette", specifier = ">=0.40" },
+    { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "starlette", specifier = ">=0.40,<2" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
 
