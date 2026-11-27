@@ -513,3 +513,55 @@ def test_odd_values_from_server_or_app_break_nothing(tmp_path):
         assert r.status_code == 200, msgs
     # the two well-formed ones are traced despite the odd numbers; the malformed ones went through untouched
     assert len(trace.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_app_hanging_up_before_the_first_byte_is_traced(tmp_path):
+    """Review finding: such requests weren't traced, so doctor's timeout check missed them."""
+    import asyncio as _a
+    from localagent.server import build_app as _b
+    trace = tmp_path / "t.jsonl"
+
+    async def slow(request):
+        if request.url.path in ("/api/version", "/props", "/api/v0/models"):
+            return httpx.Response(404)
+        await _a.sleep(30)
+        return httpx.Response(200, json={})
+
+    app = _b(Settings(upstream="http://up", trace_path=str(trace)), transport=httpx.MockTransport(slow))
+    body = json.dumps({"model": "m", "stream": True, "messages": [{"role": "user", "content": "hi"}]}).encode()
+    sent = []
+
+    async def run():
+        msgs = [{"type": "http.request", "body": body, "more_body": False}, {"type": "http.disconnect"}]
+
+        async def receive():
+            if msgs:
+                return msgs.pop(0)
+            await _a.sleep(3600)
+
+        async def send(m):
+            sent.append(m)
+        scope = {"type": "http", "method": "POST", "path": "/v1/chat/completions", "raw_path": b"/v1/chat/completions",
+                 "query_string": b"", "headers": [(b"host", b"127.0.0.1:4747"), (b"content-type", b"application/json")],
+                 "scheme": "http", "server": ("127.0.0.1", 4747), "client": ("127.0.0.1", 1), "root_path": "",
+                 "http_version": "1.1"}
+        await _a.wait_for(app(scope, receive, send), 10)
+    _a.run(run())
+    rec = json.loads(trace.read_text(encoding="utf-8").splitlines()[0])
+    assert rec["status"] == 499 and rec["response"] == ""
+
+
+def test_huge_request_bodies_are_refused(monkeypatch):
+    import localagent.server as srv
+    monkeypatch.setattr(srv, "MAX_BODY", 1000)
+    seen = []
+    c = TestClient(build_app(Settings(upstream="http://up"), transport=httpx.MockTransport(
+        lambda r: seen.append(r.url.path) or httpx.Response(404))))
+    r = c.post("/v1/chat/completions", content=b"x" * 2000, headers={"content-type": "application/json"})
+    assert r.status_code == 413 and not seen
+
+    def chunks():
+        for _ in range(5):
+            yield b"y" * 400
+    r = c.post("/v1/chat/completions", content=chunks(), headers={"content-type": "application/json"})
+    assert r.status_code == 413 and not seen

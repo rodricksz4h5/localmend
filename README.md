@@ -537,11 +537,14 @@ anything you typed). They stay on your machine; read one before sharing it.
 
 - `--upstream` takes the server address with or without `/v1`.
 - The proxy listens on `127.0.0.1` only. `--host 0.0.0.0` makes it reachable from your
-  network **without any password**, so anyone there could use your model through it.
+  network **without any password**: anyone there could use your model through it, and reach
+  everything else your model server offers, e.g. Ollama's `/api/pull` and `/api/delete`.
 - If the model server isn't running (or llama.cpp is still loading the model), requests
   get a clear `502` and localagent recognises the server as soon as it is ready.
 - On `127.0.0.1` the proxy only answers requests addressed to `localhost`/`127.0.0.1`, so a
-  web page can't reach it through DNS rebinding.
+  web page can't reach it through DNS rebinding, and it refuses requests sent by web pages
+  from other sites (any `Origin` that isn't `localhost`/`127.0.0.1`). Coding agents send no
+  `Origin`; a web app you run on `localhost` still works. Request bodies over 64 MB are refused.
 - When `prefix` learns a changing part of an agent's system prompt, it prints that part
   once. Learning only happens for agents (requests with tools), never for plain chat apps,
   where the changing part is usually a real instruction.

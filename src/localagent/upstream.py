@@ -45,7 +45,8 @@ async def detect(client: httpx.AsyncClient) -> str | None:
             unsure = True
             continue
         try:
-            if r.status_code == 200 and key in r.json():
+            j = r.json()
+            if r.status_code == 200 and isinstance(j, dict) and key in j:
                 return kind
         except (ValueError, TypeError, AttributeError):
             pass

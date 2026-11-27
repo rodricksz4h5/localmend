@@ -83,7 +83,7 @@ def _context(s: Server) -> int | None:
     if s.kind == upstream.LMSTUDIO:
         loaded = [m for m in (s.get("/api/v0/models") or {}).get("data") or []
                   if isinstance(m, dict) and m.get("state") == "loaded" and m.get("loaded_context_length")]
-        m = next((m for m in loaded if m.get("id") == s.model), loaded[0] if loaded else None)
+        m = next((m for m in loaded if m.get("id") == s.model), None if s.model else (loaded[0] if loaded else None))
         return int(m["loaded_context_length"]) if m else None
     return None
 

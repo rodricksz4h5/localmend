@@ -95,6 +95,42 @@ class LocalOriginOnly:
         await self.app(scope, receive, send)
 
 
+MAX_BODY = 64 * 1024 * 1024    # an agent's request with images is a few MB
+
+
+class BodyLimit:
+    """ASGI middleware: refuse request bodies over MAX_BODY (the handlers read bodies whole),
+    by the declared length up front and by counting for chunked uploads."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        too_big = Response(json.dumps({"error": {"message": "localagent: request body too large"}}),
+                           status_code=413, media_type="application/json")
+        length = next((v for k, v in scope.get("headers") or [] if k == b"content-length"), b"0")
+        if not length.isdigit() or int(length) > MAX_BODY:
+            return await too_big(scope, receive, send)
+        seen = 0
+
+        async def counted():
+            nonlocal seen
+            m = await receive()
+            if m["type"] == "http.request":
+                seen += len(m.get("body") or b"")
+                if seen > MAX_BODY:
+                    raise ValueError("request body too large")
+            return m
+        try:
+            await self.app(scope, counted, send)
+        except ValueError as e:
+            if str(e) != "request body too large":
+                raise
+            await too_big(scope, receive, send)
+
+
 def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = None,
               allowed_hosts: list[str] | None = None) -> Starlette:
     client = httpx.AsyncClient(base_url=upstream.base_url(settings.upstream), timeout=settings.timeout,
@@ -275,6 +311,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             except httpx.TransportError as e:
                 return unreachable(e)
             if r is None:
+                record(b"", 499)    # the app hung up before the first byte: doctor counts these
                 return gone()
             buf: list[bytes] = []
 
@@ -299,6 +336,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         except httpx.TransportError as e:
             return unreachable(e)
         if first is None:
+            record(b"", 499)    # the app hung up before the first byte: doctor counts these
             return gone()
         s = summarize(first.content)
         if first.status_code != 200 or not s.is_final_answer:
@@ -411,6 +449,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
             except httpx.TransportError as e:
                 return unreachable(e)
             if r is None:
+                record(499, b"")    # the app hung up before the first byte: doctor counts these
                 return gone()
             return stream_back(r)
 
@@ -420,6 +459,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         except httpx.TransportError as e:
             return unreachable(e)
         if first is None:
+            record(499, b"")    # the app hung up before the first byte: doctor counts these
             return gone()
 
         def hand_back() -> Response:
@@ -510,7 +550,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         Route("/responses", responses, methods=["POST"]),
         Route("/{path:path}", passthrough, methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),
     ]
-    middleware = []
+    middleware = [Middleware(BodyLimit)]
     if allowed_hosts:
         # A web page can point its own domain at 127.0.0.1 (DNS rebinding) and then
         # talk to the proxy from the browser; only accept requests addressed to us.

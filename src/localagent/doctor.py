@@ -43,6 +43,7 @@ class Req:
     think_chars: int = 0           # reasoning the model generated
     out_chars: int = 0             # everything it generated: reasoning, answer, tool calls
     gave_up: bool = False          # the answer never finished, after a while: the app (or a proxy) hung up
+    responses_api: bool = False    # OpenAI Responses API (Codex CLI): localagent only applies sysmerge there
 
 
 NO_TOOLS = hashlib.sha1(b"[]").hexdigest()[:8]
@@ -92,6 +93,7 @@ def _load_one(r: dict) -> Req | None:
     if "/responses" in r.get("path", "") and isinstance(q, dict):
         # Codex CLI: read it as the chat completions request it amounts to
         s, q = resp_api.summarize(r.get("response", "")), resp_api.to_chat(q)
+        q["_responses_api"] = True
     elif "chat/completions" in r.get("path", "") and isinstance(q, dict):
         s = summarize(r.get("response", ""))
     else:
@@ -117,7 +119,7 @@ def _load_one(r: dict) -> Req | None:
         out_chars=len(s.reasoning or "") + len(s.content or "")
         + sum(len(c.get("name") or "") + len(c.get("arguments") or "") for c in s.tool_calls.values()),
         thought_anyway=len(s.reasoning) if q.get("think") is False else 0,
-        gave_up=_gave_up(r, not s.finish))
+        gave_up=_gave_up(r, not s.finish), responses_api=bool(q.get("_responses_api")))
 
 
 GAVE_UP_AFTER_S = 30
@@ -129,7 +131,8 @@ def _gave_up(r: dict, unfinished: bool) -> bool:
     # Older traces don't record the status of chat completions: an error body is an error too.
     body = r.get("response")
     error_body = isinstance(body, str) and body.lstrip().startswith("{") and '"error"' in body[:200]
-    return (unfinished and not error_body and (r.get("status") or 200) < 400
+    status = r.get("status") or 200
+    return (unfinished and not error_body and (status < 400 or status == 499)   # 499: hung up before any reply
             and float(r.get("total_s") or 0) >= GAVE_UP_AFTER_S)
 
 
@@ -240,7 +243,12 @@ def diagnose(reqs: list[Req]) -> list[str]:
     lines = []
     on = sorted({f.split(":")[0] for r in reqs for f in r.fixes})
 
+    codex_only = all(r.responses_api for r in reqs)
+
     def fix(name: str, what: str) -> str:
+        if codex_only and name != "sysmerge":
+            return (f"  (localagent's {name} fix doesn't cover the Responses API that Codex CLI uses yet; "
+                    f"only sysmerge does.)")
         if name in on or name[:4] in on or name[:5] in on:
             return f"  fix: localagent's {name} fix ({what}) was already on in this trace."
         return f"  do: run your app through `localagent serve` (on by default, off with --observe): its {name} fix {what}."
@@ -364,7 +372,8 @@ def diagnose(reqs: list[Req]) -> list[str]:
                 retried.append((r, again))
     if retried:
         waits = sorted(r.total_s for r, _ in retried)
-        kept = [n for _, n in retried if n.cache_known and n.cache_n >= n.prompt_n]
+        kept_ids = {id(n) for _, n in retried if n.cache_known and n.cache_n >= n.prompt_n}
+        kept = [n for _, n in retried if id(n) in kept_ids]
         lines.append(f"PROBLEM timeout: {len(retried)} time(s) the app (or a proxy in between) stopped waiting after "
                      f"~{waits[len(waits) // 2]:.0f} s, before the answer was complete, and sent the same request "
                      f"again. On a laptop a new session's prompt can take minutes to read.")
@@ -372,7 +381,7 @@ def diagnose(reqs: list[Req]) -> list[str]:
             lines.append("  (here the server kept what it had already read and the retry carried on from there, so "
                          "little was lost; a server that can't do that starts over every time and may never answer.)")
         elif all(n.cache_known for _, n in retried):
-            over = [r for r, n in retried if n not in kept]
+            over = [r for r, n in retried if id(n) not in kept_ids]
             lines.append(f"  The retry started over {len(over)} time(s), throwing away "
                          f"{sum(r.total_s for r in over) / 60:.1f} min of waiting.")
         else:

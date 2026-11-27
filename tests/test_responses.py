@@ -126,7 +126,9 @@ def test_doctor_flags_unverified_finish_in_codex_trace(tmp_path):
            "response": sse(completed([msg]))}
     p = tmp_path / "t.jsonl"
     p.write_text(json.dumps(rec), encoding="utf-8")
-    assert "PROBLEM unverified finish: 1" in "\n".join(diagnose(load(str(p))))
+    out = "\n".join(diagnose(load(str(p))))
+    assert "PROBLEM unverified finish: 1" in out
+    assert "verify fix doesn't cover the Responses API" in out and "do: run your app" not in out   # review finding
 
 
 def test_report_lists_codex_requests(tmp_path, capsys):
