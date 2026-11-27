@@ -175,3 +175,16 @@ def test_no_learning_from_a_huge_prompt():
         st.apply({"model": "m", "tools": TOOLS, "messages": [{"role": "system", "content": big(v)},
                                                              {"role": "user", "content": "t"}]})
     assert time.time() - t < 1.0
+
+
+def test_env_block_search_is_linear_on_hostile_input():
+    """Security re-review: the old lazy regex took 10 s on a 316 KB repeated opener."""
+    import time
+    from localagent.fixes.prefix import KNOWN_PATTERNS
+    opener = "Here is some useful information about the environment you are running in:\n<env>"
+    hostile = (opener + "x\n") * 4000
+    t = time.time()
+    assert KNOWN_PATTERNS[0].search(hostile) is None
+    assert time.time() - t < 0.5
+    m = KNOWN_PATTERNS[0].search("a\n" + opener + "\n cwd\n</env>\nb")
+    assert m.group(0) == "\n" + opener + "\n cwd\n</env>\n" and m.start() == 1

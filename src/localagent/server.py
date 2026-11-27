@@ -58,7 +58,7 @@ def _well_formed(req: dict, key: str) -> bool:
     items, tools = req.get(key), req.get("tools")
     ok_items = items is None or isinstance(items, str) or (
         isinstance(items, list) and all(isinstance(m, dict) for m in items))
-    return ok_items and (tools is None or isinstance(tools, list))
+    return ok_items and (tools is None or (isinstance(tools, list) and all(isinstance(x, dict) for x in tools)))
 
 
 def _n(v) -> str:
@@ -71,9 +71,11 @@ def _n(v) -> str:
 LOCAL_APP_SCHEMES = ("chrome-extension", "moz-extension", "safari-web-extension", "vscode-webview", "tauri")
 
 
-def local_origin(origin: str) -> bool:
+def local_origin(origin: str, lan: bool = False) -> bool:
     """True for a page served from this machine (http(s)://localhost, *.localhost, 127.0.0.1
-    or [::1], any port) or an installed app/extension. "null" and everything else is not."""
+    or [::1], any port) or an installed app/extension. "null" and everything else is not.
+    lan=True (the proxy is bound to the network): pages served from a private address
+    (192.168.x.x, 10.x.x.x, ...) too, since no web site on the internet has such an origin."""
     from urllib.parse import urlsplit
     try:
         u = urlsplit(origin.strip())
@@ -83,20 +85,30 @@ def local_origin(origin: str) -> bool:
         return False
     if u.scheme in LOCAL_APP_SCHEMES:
         return True
-    return u.scheme in ("http", "https") and (
-        host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost"))
+    if u.scheme not in ("http", "https"):
+        return False
+    if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost"):
+        return True
+    if lan:
+        import ipaddress
+        try:
+            return ipaddress.ip_address(host).is_private
+        except ValueError:
+            return False
+    return False
 
 
 class LocalOriginOnly:
     """ASGI middleware: refuse browser requests from other sites before any work is done."""
 
-    def __init__(self, app):
+    def __init__(self, app, lan: bool = False):
         self.app = app
+        self.lan = lan
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             origin = next((v.decode("latin-1") for k, v in scope.get("headers") or [] if k == b"origin"), None)
-            if origin is not None and not local_origin(origin):
+            if origin is not None and not local_origin(origin, self.lan):
                 await Response(json.dumps({"error": {"message": "localagent: requests from web pages are refused"}}),
                                status_code=403, media_type="application/json")(scope, receive, send)
                 return
@@ -565,10 +577,11 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         # A web page can point its own domain at 127.0.0.1 (DNS rebinding) and then
         # talk to the proxy from the browser; only accept requests addressed to us.
         middleware.append(Middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts))
-        # Any web page can also send "simple" requests to 127.0.0.1 without asking (text/plain
-        # POSTs need no CORS preflight). Agents never send an Origin header, browsers always
-        # do: refuse pages that aren't served from this machine.
-        middleware.append(Middleware(LocalOriginOnly))
+    # Any web page can also send "simple" requests to 127.0.0.1 without asking (text/plain
+    # POSTs need no CORS preflight), also when the proxy is bound to 0.0.0.0, which answers
+    # on 127.0.0.1 too. Agents never send an Origin header, browsers always do: refuse
+    # pages that aren't served from this machine (or, bound to the network, a private address).
+    middleware.append(Middleware(LocalOriginOnly, lan=not allowed_hosts))
     app = Starlette(routes=routes, middleware=middleware)
     app.state.stabilizer = stabilizer
     return app

@@ -19,10 +19,14 @@ def estimate_tokens(req: dict) -> int:
 
 
 def tokens_seen(s: Summary) -> int | None:
-    if s.timings and "prompt_n" in s.timings:
-        return int(s.timings.get("prompt_n") or 0) + int(s.timings.get("cache_n") or 0)
-    if s.usage and s.usage.get("prompt_tokens"):
-        return int(s.usage["prompt_tokens"])
+    def num(v) -> int:          # the server's numbers; a buggy or hostile one may send anything
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+    t = s.timings if isinstance(s.timings, dict) else {}
+    u = s.usage if isinstance(s.usage, dict) else {}
+    if "prompt_n" in t:
+        return num(t.get("prompt_n")) + num(t.get("cache_n"))
+    if num(u.get("prompt_tokens")):
+        return num(u["prompt_tokens"])
     return None
 
 

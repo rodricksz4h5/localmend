@@ -25,9 +25,43 @@ import sys
 import threading
 from dataclasses import dataclass, field
 
+@dataclass
+class _Found:
+    s: str
+    a: int
+    b: int
+
+    def start(self) -> int:
+        return self.a
+
+    def end(self) -> int:
+        return self.b
+
+    def group(self, _: int = 0) -> str:
+        return self.s[self.a:self.b]
+
+
+class _EnvBlock:
+    """OpenCode 1.x's <env> block, found with str.find. A regex with a lazy `.*?` up to
+    </env> scans to the end once per repeated opening line when </env> never comes:
+    quadratic (security review: 10 s for a 316 KB request)."""
+    OPEN = "Here is some useful information about the environment you are running in:\n<env>"
+
+    def search(self, s: str) -> _Found | None:
+        i = s.find(self.OPEN)
+        if i == -1:
+            return None
+        j = s.find("</env>", i)
+        if j == -1:
+            return None
+        a = i - 1 if i and s[i - 1] == "\n" else i
+        b = j + len("</env>")
+        return _Found(s, a, b + 1 if s[b:b + 1] == "\n" else b)
+
+
 KNOWN_PATTERNS = [
     # OpenCode 1.x
-    re.compile(r"\n?Here is some useful information about the environment you are running in:\n<env>.*?</env>\n?", re.S),
+    _EnvBlock(),
     # Hermes Agent: workspace snapshot (root, branch, status, recent commits) ...
     re.compile(r"\nWorkspace \(snapshot at session start[^\n]*\n(?:(?:- |    )[^\n]*\n)*"),
     # ... and the cwd line in its runtime-environment section

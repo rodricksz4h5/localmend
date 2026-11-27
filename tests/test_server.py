@@ -565,3 +565,34 @@ def test_huge_request_bodies_are_refused(monkeypatch):
             yield b"y" * 400
     r = c.post("/v1/chat/completions", content=chunks(), headers={"content-type": "application/json"})
     assert r.status_code == 413 and not seen
+
+
+def test_origin_check_also_on_when_bound_to_the_network():
+    """Security re-review: with --host 0.0.0.0 the proxy also answers on 127.0.0.1."""
+    seen = []
+    c = TestClient(build_app(Settings(upstream="http://up"), transport=httpx.MockTransport(
+        lambda r: seen.append(r.url.path) or httpx.Response(404, stream=httpx.ByteStream(b"{}")))))   # allowed_hosts=None
+    assert c.post("/api/pull", content=b"{}", headers={"origin": "https://evil.example"}).status_code == 403
+    assert c.get("/api/tags", headers={"origin": "http://192.168.1.5:3000"}).status_code == 404   # a LAN web UI
+    assert seen == ["/api/tags"]
+    from localagent.server import local_origin
+    assert not local_origin("http://192.168.1.5:3000") and local_origin("http://192.168.1.5:3000", lan=True)
+
+
+def test_malformed_tools_and_string_counts_break_nothing(tmp_path):
+    trace = tmp_path / "t.jsonl"
+    odd = 'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"timings":{"prompt_n":"abc"},"usage":{"prompt_tokens":"x"}}\n\ndata: [DONE]\n\n'
+
+    def up(request):
+        if request.url.path in ("/api/version", "/props", "/api/v0/models"):
+            return httpx.Response(404)
+        return httpx.Response(200, stream=httpx.ByteStream(odd.encode()), headers={"content-type": "text/event-stream"})
+    c = TestClient(build_app(Settings(upstream="http://up", trace_path=str(trace)), transport=httpx.MockTransport(up)))
+    bash = [{"type": "function", "function": {"name": "bash"}}]
+    for body in ({"tools": [1], "messages": [{"role": "user", "content": "hi"}]},
+                 {"tools": bash, "messages": [{"role": "assistant", "tool_calls": [1]}, {"role": "user", "content": "hi"}]},
+                 {"tools": bash, "messages": [{"role": "assistant", "tool_calls": [{"function": "x"}]}, {"role": "user", "content": "hi"}]},
+                 {"tools": bash, "messages": [{"role": "user", "content": "hi"}]}):
+        assert c.post("/v1/chat/completions", json={"model": "m", "stream": True, **body}).status_code == 200, body
+        assert c.post("/v1/messages", json={"model": "m", "stream": True, "max_tokens": 5, **body}).status_code == 200, body
+    assert len(trace.read_text(encoding="utf-8").splitlines()) >= 3     # string counts no longer lose the record

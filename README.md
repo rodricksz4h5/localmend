@@ -545,8 +545,9 @@ anything you typed). They stay on your machine; read one before sharing it.
   web page can't reach it through DNS rebinding, and it refuses requests sent by web pages
   from other sites (any `Origin` that isn't `localhost`, `*.localhost` or `127.0.0.1`). Coding
   agents send no `Origin`; web apps you run on `localhost`, browser extensions, VS Code webviews
-  and Tauri apps still work. A page opened from a file (`Origin: null`) does not; neither does a
-  web UI on another machine unless you use `--host`. Request bodies over 64 MB are refused.
+  and Tauri apps still work. A page opened from a file (`Origin: null`) does not. With `--host`,
+  pages served from a private address (e.g. a web UI on `192.168.x.x`) are accepted too; pages
+  from the internet never are. Request bodies over 64 MB are refused.
 - When `prefix` learns a changing part of an agent's system prompt, it prints that part
   once. Learning only happens for agents (requests with tools), never for plain chat apps,
   where the changing part is usually a real instruction.

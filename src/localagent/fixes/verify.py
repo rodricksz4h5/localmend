@@ -89,7 +89,9 @@ def edits_code(function: dict) -> bool:
 
 def calls(m: dict) -> list[dict]:
     """The tool calls of an assistant message as {"name", "arguments"}, either shape."""
-    out = [c.get("function") or {} for c in m.get("tool_calls") or []]
+    tc = m.get("tool_calls")
+    out = [c["function"] for c in (tc if isinstance(tc, list) else [])
+           if isinstance(c, dict) and isinstance(c.get("function"), dict)]
     c = m.get("content")
     if isinstance(c, list):
         out += [{"name": b.get("name", ""), "arguments": b.get("input") or {}}
@@ -120,7 +122,13 @@ def unverified_edit(messages: list[dict]) -> bool:
 
 
 def has_run_tool(tools: list[dict] | None) -> bool:
-    return any(is_run((t.get("function") or {}).get("name") or t.get("name") or "") for t in tools or [])
+    return any(is_run(_tool_name(t)) for t in tools or [] if isinstance(t, dict))
+
+
+def _tool_name(t: dict) -> str:
+    f = t.get("function")
+    name = (f.get("name") if isinstance(f, dict) else None) or t.get("name")
+    return name if isinstance(name, str) else ""
 
 
 def should_arm(req: dict) -> bool:
