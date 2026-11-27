@@ -457,7 +457,7 @@ llama-server -m Qwen3.5-4B-Q4_K_M.gguf --jinja -ngl 99 -c 32768 --port 8080   # 
 #    or Ollama: OLLAMA_CONTEXT_LENGTH=32768 OLLAMA_IGPU_ENABLE=1 ollama serve   (upstream :11434)
 
 # 2. the proxy (uv brings its own Python if yours is older than 3.10)
-uv tool install git+https://github.com/<owner>/localmend      # or: pipx install git+...
+uv tool install git+https://github.com/rodricksz4h5/localmend      # or: pipx install git+...
 localmend check --upstream http://127.0.0.1:8080     # a minute: is the server set up for agents?
 localmend serve --upstream http://127.0.0.1:8080
 

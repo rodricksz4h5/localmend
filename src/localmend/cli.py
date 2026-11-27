@@ -87,6 +87,9 @@ def serve(a) -> None:
                  trace_path=a.trace, log=not a.quiet)
     on = [n for n, v in (("prefix", s.prefix), ("verify", s.verify), ("sidecalls", s.sidecalls),
                                     ("think-flag", s.think_flag), ("sysmerge", s.sysmerge)) if v]
+    if not a.quiet:
+        from . import banner
+        banner.show(_version())
     print(f"localmend: http://{a.host}:{a.port}/v1 -> {s.upstream}  fixes: {', '.join(on) or 'none'}"
           + (f"  trace: {s.trace_path}" if s.trace_path else ""), file=sys.stderr)
     print(f"localmend: OpenAI-style apps: base URL http://{a.host}:{a.port}/v1   "
@@ -202,7 +205,7 @@ def doctor(a) -> None:
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="localmend")
     p.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(dest="cmd")
     cp = sub.add_parser("check", help="test your model server the way a coding agent uses it (about a minute)")
     cp.add_argument("--upstream", default="http://127.0.0.1:8080",
                     help="your model server, e.g. Ollama http://127.0.0.1:11434 (default %(default)s)")
@@ -235,6 +238,11 @@ def main(argv=None) -> None:
     dp.add_argument("trace", nargs="?", help="trace file (default: the newest --observe trace)")
     dp.set_defaults(fn=doctor)
     a = p.parse_args(argv)
+    if a.cmd is None:               # plain `localmend`: who we are, then what to type
+        from . import banner
+        banner.show(_version(), sys.stdout)
+        p.print_help()
+        return
     a.fn(a)
 
 
