@@ -66,17 +66,25 @@ def _n(v) -> str:
     return f"{v:,}" if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"
 
 
+# Programs the user installed, not web sites: browser extensions (e.g. Page Assist), VS Code
+# webviews, Tauri desktop apps. "null" stays refused: any site can send it from a sandboxed frame.
+LOCAL_APP_SCHEMES = ("chrome-extension", "moz-extension", "safari-web-extension", "vscode-webview", "tauri")
+
+
 def local_origin(origin: str) -> bool:
-    """True for a page served from this machine (http(s)://localhost, 127.0.0.1 or [::1],
-    any port). "null" (sandboxed frames, file://) and everything else is not."""
+    """True for a page served from this machine (http(s)://localhost, *.localhost, 127.0.0.1
+    or [::1], any port) or an installed app/extension. "null" and everything else is not."""
     from urllib.parse import urlsplit
     try:
-        u = urlsplit(origin)
+        u = urlsplit(origin.strip())
         host = (u.hostname or "").lower()
         u.port                      # raises on a malformed port
     except ValueError:
         return False
-    return u.scheme in ("http", "https") and host in ("localhost", "127.0.0.1", "::1")
+    if u.scheme in LOCAL_APP_SCHEMES:
+        return True
+    return u.scheme in ("http", "https") and (
+        host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost"))
 
 
 class LocalOriginOnly:
@@ -498,19 +506,17 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
         fixes: list[str] = []
         presend_merge(req, fixes, resp_api)
         path = request.url.path
+        kind_now = await server_type()      # before sending: detection can take seconds
         try:
             r = await unless_gone(request, send_upstream(req, path, _fwd_headers(request.headers),
                                                          request.query_params, True, fixes))
         except httpx.TransportError as e:
             return unreachable(e)
-        if r is None:
-            return gone()
-        kind_now = await server_type()
         stats["chats"] += 1
         num = stats["chats"]
         buf: list[bytes] = []
 
-        def record() -> None:
+        def record(status: int) -> None:
             body = b"".join(buf)
             s = resp_api.summarize(body)
             if settings.log:
@@ -525,8 +531,12 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                 print("localagent: " + "  ".join(parts), file=sys.stderr, flush=True)
             if trace.enabled:
                 trace.write({"t": t0, "path": path, "fixes": fixes, "armed": False, "server": kind_now,
-                             "status": r.status_code, "total_s": round(time.time() - t0, 2),
+                             "status": status, "total_s": round(time.time() - t0, 2),
                              "request": original, "response": body.decode("utf-8", "replace")})
+
+        if r is None:
+            record(499)     # the app hung up before the first byte: doctor counts these
+            return gone()
 
         async def gen():
             try:
@@ -535,7 +545,7 @@ def build_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = N
                     yield chunk
             finally:
                 await r.aclose()
-                record()
+                record(r.status_code)
 
         return StreamingResponse(gen(), status_code=r.status_code, headers=_resp_headers(r.headers),
                                  media_type=r.headers.get("content-type"))

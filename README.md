@@ -543,8 +543,10 @@ anything you typed). They stay on your machine; read one before sharing it.
   get a clear `502` and localagent recognises the server as soon as it is ready.
 - On `127.0.0.1` the proxy only answers requests addressed to `localhost`/`127.0.0.1`, so a
   web page can't reach it through DNS rebinding, and it refuses requests sent by web pages
-  from other sites (any `Origin` that isn't `localhost`/`127.0.0.1`). Coding agents send no
-  `Origin`; a web app you run on `localhost` still works. Request bodies over 64 MB are refused.
+  from other sites (any `Origin` that isn't `localhost`, `*.localhost` or `127.0.0.1`). Coding
+  agents send no `Origin`; web apps you run on `localhost`, browser extensions, VS Code webviews
+  and Tauri apps still work. A page opened from a file (`Origin: null`) does not; neither does a
+  web UI on another machine unless you use `--host`. Request bodies over 64 MB are refused.
 - When `prefix` learns a changing part of an agent's system prompt, it prints that part
   once. Learning only happens for agents (requests with tools), never for plain chat apps,
   where the changing part is usually a real instruction.

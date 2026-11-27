@@ -222,3 +222,21 @@ def test_crafted_trace_neither_crashes_nor_reaches_the_terminal_raw(tmp_path, ca
     report(SimpleNamespace(trace=str(p)))
     printed = out + capsys.readouterr().out
     assert "\x1b" not in printed and "\x07" not in printed and "#  1" in printed
+
+
+def test_timeout_check_ignores_streamed_errors_and_other_kinds_of_request(tmp_path):
+    """Re-review findings: an error event on HTTP 200 is an error, and a cut-off title request
+    followed by the agent request with the same user text is not a resend."""
+    err = rec("Stable prompt.", "task", 'data: {"error": {"message": "boom"}}\n\n', total=40)
+    title = rec("You are a title generator.", "task", ":\n\n", tools=None, total=40)
+    recs = [err, rec("Stable prompt.", "task", sse("Done.")), title, rec("Stable prompt.", "task", sse("Done."))]
+    assert "PROBLEM timeout" not in "\n".join(diagnose(load(write(tmp_path, recs))))
+
+
+def test_local_apps_and_extensions_pass_the_origin_check():
+    from localagent.server import local_origin
+    for ok in ("chrome-extension://abc", "moz-extension://x", "vscode-webview://y", "tauri://localhost",
+               "http://tauri.localhost", "http://app.localhost:3000"):
+        assert local_origin(ok), ok
+    for bad in ("null", "https://evil.example", "http://localhost.evil.example", "file://", "http://127.0.0.1.nip.io"):
+        assert not local_origin(bad), bad

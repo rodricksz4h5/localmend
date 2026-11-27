@@ -130,7 +130,10 @@ def _gave_up(r: dict, unfinished: bool) -> bool:
     whoever sent the request stopped waiting (an app's or a proxy's timeout)."""
     # Older traces don't record the status of chat completions: an error body is an error too.
     body = r.get("response")
-    error_body = isinstance(body, str) and body.lstrip().startswith("{") and '"error"' in body[:200]
+    head = body.lstrip()[:300] if isinstance(body, str) else ""
+    # a JSON error, or a stream whose first event is an error (HTTP 200 with `data: {"error": ...}`)
+    first_event = head.split("\n\n")[0]
+    error_body = (head.startswith("{") or head.startswith("data:")) and '"error"' in first_event
     status = r.get("status") or 200
     return (unfinished and not error_body and (status < 400 or status == 499)   # 499: hung up before any reply
             and float(r.get("total_s") or 0) >= GAVE_UP_AFTER_S)
@@ -243,10 +246,9 @@ def diagnose(reqs: list[Req]) -> list[str]:
     lines = []
     on = sorted({f.split(":")[0] for r in reqs for f in r.fixes})
 
-    codex_only = all(r.responses_api for r in reqs)
-
-    def fix(name: str, what: str) -> str:
-        if codex_only and name != "sysmerge":
+    def fix(name: str, what: str, affected: list | None = None) -> str:
+        affected = affected if affected else reqs
+        if name != "sysmerge" and all(r.responses_api for r in affected):
             return (f"  (localagent's {name} fix doesn't cover the Responses API that Codex CLI uses yet; "
                     f"only sysmerge does.)")
         if name in on or name[:4] in on or name[:5] in on:
@@ -289,6 +291,7 @@ def diagnose(reqs: list[Req]) -> list[str]:
 
     # Cache breaks: same tool set, system prompt differs between consecutive agent requests.
     breaks = []
+    broke = []
     pairs = []
     last: dict[str, Req] = {}
     for r in agent:
@@ -296,6 +299,7 @@ def diagnose(reqs: list[Req]) -> list[str]:
         if p and p.system != r.system:
             i = first_diff(p.system, r.system)
             breaks.append((i, len(r.system), r.system[max(0, i - 30): i + 50]))
+            broke.append(r)
             pairs.append((p.system, r.system))
         last[r.tools_key] = r
     if breaks:
@@ -315,7 +319,7 @@ def diagnose(reqs: list[Req]) -> list[str]:
         if "project memory folder" in parts:
             lines.append("  (Claude Code names the project's memory folder in the system prompt, so each project "
                          "gets its own prompt and switching projects re-reads it.)")
-        lines.append(fix("prefix", "moves the changing part out of the system prompt"))
+        lines.append(fix("prefix", "moves the changing part out of the system prompt", broke))
         if any(r.claude_code for r in agent):
             lines.append("  (Claude Code's own switches do the same without localagent: "
                          "CLAUDE_CODE_ATTRIBUTION_HEADER=0 and `claude --exclude-dynamic-system-prompt-sections`, "
@@ -337,7 +341,7 @@ def diagnose(reqs: list[Req]) -> list[str]:
             gen = f"generated {s_gen:,} tokens" if s_gen else "were cut off before finishing"
             lines.append(f"PROBLEM side calls: {len(sides)} {'/'.join(kinds)} request(s) took {s_time / 60:.1f} min and "
                          f"{gen} for a short answer; they share the GPU with the real work.")
-            lines.append(fix("sidecalls", "turns thinking off and caps the answer for these short requests"))
+            lines.append(fix("sidecalls", "turns thinking off and caps the answer for these short requests", slow))
         else:
             lines.append(f"ok side calls: {len(sides)} {'/'.join(kinds)} request(s), {s_time:.0f} s in total.")
 
@@ -348,7 +352,7 @@ def diagnose(reqs: list[Req]) -> list[str]:
         lines.append(f"PROBLEM thinking: the app asked for no thinking (`think: false`) but the server thought anyway "
                      f"in {len(ignored)} of {len(reqs)} requests ({sum(r.total_s for r in ignored) / 60:.1f} min). "
                      f"Ollama's OpenAI-style endpoint ignores `think`.")
-        lines.append(fix("think-flag", "sends the server's own no-thinking switch"))
+        lines.append(fix("think-flag", "sends the server's own no-thinking switch", ignored))
     elif asked:
         lines.append(f"ok thinking: `think: false` was passed on to the server in {len(asked)} request(s).")
 
@@ -357,7 +361,7 @@ def diagnose(reqs: list[Req]) -> list[str]:
     if finals:
         lines.append(f"PROBLEM unverified finish: {len(finals)} time(s) the model edited files and tried to finish "
                      f"without running anything since.")
-        lines.append(fix("verify", "asks once to run a check before finishing"))
+        lines.append(fix("verify", "asks once to run a check before finishing", finals))
     elif any(r.tools_key != NO_TOOLS for r in agent):
         lines.append("ok verification: the model ran something after its last edit before finishing.")
     else:
@@ -367,7 +371,8 @@ def diagnose(reqs: list[Req]) -> list[str]:
     retried = []
     for i, r in enumerate(reqs):
         if r.gave_up and r.users:
-            again = next((n for n in reqs[i + 1:i + 4] if n.users == r.users), None)
+            again = next((n for n in reqs[i + 1:i + 4]
+                          if n.users == r.users and n.side == r.side and n.tools_key == r.tools_key), None)
             if again:
                 retried.append((r, again))
     if retried:
