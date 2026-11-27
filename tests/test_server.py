@@ -592,6 +592,8 @@ def test_malformed_tools_and_string_counts_break_nothing(tmp_path):
     for body in ({"tools": [1], "messages": [{"role": "user", "content": "hi"}]},
                  {"tools": bash, "messages": [{"role": "assistant", "tool_calls": [1]}, {"role": "user", "content": "hi"}]},
                  {"tools": bash, "messages": [{"role": "assistant", "tool_calls": [{"function": "x"}]}, {"role": "user", "content": "hi"}]},
+                 {"tools": bash, "messages": [{"role": "assistant", "content": [{"type": "tool_use", "name": 1, "input": "zz"}]},
+                                              {"role": "user", "content": "hi"}]},
                  {"tools": bash, "messages": [{"role": "user", "content": "hi"}]}):
         assert c.post("/v1/chat/completions", json={"model": "m", "stream": True, **body}).status_code == 200, body
         assert c.post("/v1/messages", json={"model": "m", "stream": True, "max_tokens": 5, **body}).status_code == 200, body

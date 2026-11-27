@@ -39,11 +39,11 @@ MAX_BUDGET = 8  # ... extended up to this while the model is still editing (mid-
 
 
 def is_edit(name: str) -> bool:
-    return bool(EDIT_RE.search(name or ""))
+    return isinstance(name, str) and bool(EDIT_RE.search(name))
 
 
 def is_run(name: str) -> bool:
-    return bool(RUN_RE.search(name or ""))
+    return isinstance(name, str) and bool(RUN_RE.search(name))
 
 
 # Only edits of code/config files count: an app that edits documents (notes, essays)
