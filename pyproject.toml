@@ -1,15 +1,32 @@
 [project]
 name = "localmend"
-version = "0.0.1"
-description = "Find out why your coding agent is slow or wrong on a local model, and fix it: a diagnosing proxy for llama.cpp and Ollama."
+version = "0.1.0"
+description = "Find out why your coding agent is slow or wrong on a local model, and fix it: a diagnosing proxy for llama.cpp, Ollama and LM Studio."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+authors = [{ name = "rodricksz4h5" }]
+keywords = ["llm", "local-llm", "llama.cpp", "ollama", "lm-studio", "coding-agent", "claude-code", "proxy", "prompt-cache"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "starlette>=0.40,<2",
     "uvicorn>=0.30",
     "httpx>=0.27,<1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/rodricksz4h5/localmend"
+Results = "https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md"
+Issues = "https://github.com/rodricksz4h5/localmend/issues"
+Security = "https://github.com/rodricksz4h5/localmend/blob/main/SECURITY.md"
 
 [project.scripts]
 localmend = "localmend.cli:main"

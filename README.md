@@ -2,12 +2,12 @@
 
 [![tests](https://github.com/rodricksz4h5/localmend/actions/workflows/test.yml/badge.svg)](https://github.com/rodricksz4h5/localmend/actions/workflows/test.yml)
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
-[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![license](https://img.shields.io/badge/license-MIT-green)](https://github.com/rodricksz4h5/localmend/blob/main/LICENSE)
 
 **Find out why your coding agent is slow or wrong on a local model, and fix it.**
 
 [Quick start](#quick-start) · [Connect your app](#connect-your-app) · [Diagnose](#diagnose-your-own-setup) ·
-[Results](docs/RESULTS.md) · [Troubleshooting](#troubleshooting) · [FAQ](#faq)
+[Results](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md) · [Troubleshooting](#troubleshooting) · [FAQ](#faq)
 
 ```bash
 uv tool install git+https://github.com/rodricksz4h5/localmend
@@ -29,11 +29,11 @@ your agent  ──►  localmend :4747  ──►  llama.cpp / Ollama / LM Studi
 - `localmend doctor`: what does *your* agent waste time on? (reads a recorded session)
 - `localmend report`: every request of a recorded session, one line each
 
-![localmend doctor on a recorded Claude Code session, and the measured time for 15 tasks](docs/demo.svg)
+![localmend doctor on a recorded Claude Code session, and the measured time for 15 tasks](https://raw.githubusercontent.com/rodricksz4h5/localmend/main/docs/demo.svg)
 
 <sub>**Claude Code + Qwen3.5-4B on a laptop without a GPU: every request fails → works; 15 tasks in
 52 min instead of 84.** One laptop, one or two runs per setup; your numbers will differ.
-[All results](docs/RESULTS.md).</sub>
+[All results](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md).</sub>
 
 ## Why
 
@@ -55,19 +55,19 @@ Each row links to the full numbers and caveats.
 
 | App | What `doctor` found | What localmend changes |
 |---|---|---|
-| [**OpenCode**](docs/RESULTS.md#opencode) 2.3 / 1.19 | Changing prompt, slow title requests, finishes without testing | 3 wrong answers → 0 (2.3); 1.6x faster (1.19); [2.2x on Ollama](docs/RESULTS.md#opencode-on-ollama) |
-| [**Claude Code**](docs/RESULTS.md#claude-code) | Fails outright on Qwen3.5 + llama.cpp (late system message); billing line breaks the cache | Works at all; 84 → 52 min for 15 tasks |
-| [**Hermes Agent**](docs/RESULTS.md#hermes-agent) | Workspace info in the prompt: full re-read per task | 31% faster, same results (15/15) |
-| [**Aider**](docs/RESULTS.md#aider) | Commit message request thinks for 10+ min, then retried | Commit messages in 7–12 s; 3/3 tasks done |
-| [**Qwen Code**](docs/RESULTS.md#qwen-code) | Memory folder path in the prompt: full re-read per task | Re-reads 16 → 4, but total time about even |
-| [**Cline CLI**](docs/RESULTS.md#cline-cli) | Healthy: small prompt, tests its own work | Nothing needed |
-| [**Codex CLI**](docs/RESULTS.md#codex-cli) | Fails outright on Qwen3.5 + llama.cpp (developer message after its instructions) | Works at all; the 4B model still can't edit files with it |
-| [**Free Claude Code**](docs/RESULTS.md#free-claude-code) (Claude Code via FCC) | Every new task re-reads the whole prompt; FCC gives up after 120 s and resends | 16.4 → 10.1 min for 3 tasks, no more timeouts |
-| [**Odysseus**](docs/RESULTS.md#odysseus) (chat) | `think: false` ignored by Ollama | 2.7x less waiting |
-| [Gemma 4 E4B](docs/RESULTS.md#gemma-4-e4b-on-ollama) (Ollama) | Same problems, model-specific cache limits | 14/15 vs 13/15 with OpenCode; [no help with Claude Code](docs/RESULTS.md#gemma-4-e4b-with-claude-code-on-ollama) |
+| [**OpenCode**](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#opencode) 2.3 / 1.19 | Changing prompt, slow title requests, finishes without testing | 3 wrong answers → 0 (2.3); 1.6x faster (1.19); [2.2x on Ollama](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#opencode-on-ollama) |
+| [**Claude Code**](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#claude-code) | Fails outright on Qwen3.5 + llama.cpp (late system message); billing line breaks the cache | Works at all; 84 → 52 min for 15 tasks |
+| [**Hermes Agent**](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#hermes-agent) | Workspace info in the prompt: full re-read per task | 31% faster, same results (15/15) |
+| [**Aider**](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#aider) | Commit message request thinks for 10+ min, then retried | Commit messages in 7–12 s; 3/3 tasks done |
+| [**Qwen Code**](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#qwen-code) | Memory folder path in the prompt: full re-read per task | Re-reads 16 → 4, but total time about even |
+| [**Cline CLI**](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#cline-cli) | Healthy: small prompt, tests its own work | Nothing needed |
+| [**Codex CLI**](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#codex-cli) | Fails outright on Qwen3.5 + llama.cpp (developer message after its instructions) | Works at all; the 4B model still can't edit files with it |
+| [**Free Claude Code**](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#free-claude-code) (Claude Code via FCC) | Every new task re-reads the whole prompt; FCC gives up after 120 s and resends | 16.4 → 10.1 min for 3 tasks, no more timeouts |
+| [**Odysseus**](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#odysseus) (chat) | `think: false` ignored by Ollama | 2.7x less waiting |
+| [Gemma 4 E4B](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#gemma-4-e4b-on-ollama) (Ollama) | Same problems, model-specific cache limits | 14/15 vs 13/15 with OpenCode; [no help with Claude Code](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#gemma-4-e4b-with-claude-code-on-ollama) |
 
 One run per setup unless noted, so treat small differences as noise. Reproduce with
-[bench/](docs/RESULTS.md#reproduce-the-benchmark).
+[bench/](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#reproduce-the-benchmark).
 
 ### Not for you if…
 
@@ -334,7 +334,7 @@ Some of this you can do without localmend, and some tools do one part of it:
   doesn't send the late system message, and `CLAUDE_CODE_ATTRIBUTION_HEADER=0` plus
   `claude --exclude-dynamic-system-prompt-sections` keep its prompt stable. It then sends a bigger
   prompt (~22k tokens instead of ~14k): 62 min for our 15 tasks, against 52 through localmend
-  without verify. [Details](docs/RESULTS.md#claude-code).
+  without verify. [Details](https://github.com/rodricksz4h5/localmend/blob/main/docs/RESULTS.md#claude-code).
 - **llama.cpp's `--cache-reuse`** can reuse chunks of a prompt after a change, but not on hybrid
   models like Qwen3.5, and Ollama has nothing like it. Moving the changing text out of the system
   prompt works on every server. If your llama-server runs several slots (`-np`), a new session may also
@@ -381,7 +381,7 @@ take minutes on a laptop. Raise the app's timeout (Claude Code: `API_TIMEOUT_MS`
 `HTTP_READ_TIMEOUT`). `doctor` reports these give-ups.
 
 **A web UI gets `403`.** localmend refuses requests from web pages on other sites. Apps on
-`localhost`, browser extensions and VS Code webviews are allowed; see [SECURITY.md](SECURITY.md).
+`localhost`, browser extensions and VS Code webviews are allowed; see [SECURITY.md](https://github.com/rodricksz4h5/localmend/blob/main/SECURITY.md).
 
 **Something printed "prefix learned a changing part".** When the prefix fix learns a changing part of
 an agent's system prompt, it prints that part once, so nobody's prompt is rewritten silently.
@@ -409,7 +409,7 @@ are written only if you ask for one.
 
 **Is it safe to run?** It listens on `127.0.0.1` only and refuses requests from web pages on other
 sites. `--host 0.0.0.0` opens it to your network without a password. Details and how to report a
-problem: [SECURITY.md](SECURITY.md).
+problem: [SECURITY.md](https://github.com/rodricksz4h5/localmend/blob/main/SECURITY.md).
 
 ## Status
 
