@@ -1,4 +1,6 @@
-# localmend
+<p align="center">
+  <img src="https://raw.githubusercontent.com/rodricksz4h5/localmend/main/docs/logo.svg" alt="localmend" width="720">
+</p>
 
 [![tests](https://github.com/rodricksz4h5/localmend/actions/workflows/test.yml/badge.svg)](https://github.com/rodricksz4h5/localmend/actions/workflows/test.yml)
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
